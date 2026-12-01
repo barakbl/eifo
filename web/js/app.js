@@ -11,6 +11,7 @@ import {
   setCsrfToken,
 } from "./api.js";
 import { accountMenu } from "./account.js";
+import { loadFeatures } from "./features.js";
 import { DEFAULT_LANGUAGE, directionOf, isSupported, translator } from "./i18n.js";
 import { createItemStore } from "./items.js";
 import { buildHash, createRouter, pageTabs, parseHash } from "./router.js";
@@ -466,6 +467,9 @@ function isTypingTarget(node) {
   return node instanceof HTMLElement && ["INPUT", "TEXTAREA", "SELECT"].includes(node.tagName);
 }
 
+// Not awaited: nothing renders differently until a toggle is on, and a failed
+// fetch only means no toggles.
+loadFeatures();
 applyLanguage(app.get().language);
 applyTheme(safeRead(STORAGE_THEME));
 start();

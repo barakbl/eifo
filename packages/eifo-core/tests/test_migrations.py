@@ -548,3 +548,41 @@ def test_a_migration_that_really_fails_still_raises(tmp_path: Path, monkeypatch)
             ensure_current(engine, db_url)
     finally:
         engine.dispose()
+
+
+TOGGLE_TABLES = frozenset({"feature_toggles", "feature_toggle_history", "feature_testers"})
+
+
+class TestFeatureToggles:
+    """0035 adds the three tables behind mifal's toggle contract."""
+
+    def _tables(self, db_url: str) -> set[str]:
+        engine = create_engine(db_url)
+        try:
+            return set(inspect(engine).get_table_names())
+        finally:
+            engine.dispose()
+
+    def test_round_trip(self, tmp_path: Path) -> None:
+        db_url = f"sqlite:///{tmp_path / 'toggles.db'}"
+        upgrade(db_url)
+        assert self._tables(db_url) >= TOGGLE_TABLES
+
+        downgrade(db_url, "0034_sratim_timeout")
+        assert not TOGGLE_TABLES & self._tables(db_url)
+
+        upgrade(db_url)
+        assert self._tables(db_url) >= TOGGLE_TABLES
+
+    def test_the_state_column_refuses_an_unknown_state(self, tmp_path: Path) -> None:
+        engine = _migrated_engine(tmp_path)
+        try:
+            with pytest.raises(IntegrityError), engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO feature_toggles (name, state, created_at, changed_at) "
+                        "VALUES ('x', 'maybe', '2026-12-01 00:00:00', '2026-12-01 00:00:00')"
+                    )
+                )
+        finally:
+            engine.dispose()

@@ -999,3 +999,55 @@ class MatchReview(Base):
     def __repr__(self) -> str:
         resolved = self.resolved_at is not None
         return f"<MatchReview {self.id} {self.source_key!r} resolved={resolved}>"
+
+
+class FeatureToggle(Base):
+    """A feature toggle managed through mifal's ``/__mifal/`` contract.
+
+    ``state`` is ``off``, ``testers`` or ``on``; a name that is not here
+    evaluates as off. See docs/toggles.md.
+    """
+
+    __tablename__ = "feature_toggles"
+    __table_args__ = (
+        CheckConstraint("state IN ('off', 'testers', 'on')", name="ck_feature_toggles_state"),
+    )
+
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    state: Mapped[str] = mapped_column(String(16), default="off", server_default="off")
+    ticket: Mapped[int | None] = mapped_column(Integer)
+    pr: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+    changed_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+    changed_by: Mapped[str] = mapped_column(String(100), default="", server_default="")
+
+    def __repr__(self) -> str:
+        return f"<FeatureToggle {self.name!r} {self.state}>"
+
+
+class FeatureToggleHistory(Base):
+    """One change to a toggle; ``from_state`` is null for its creation."""
+
+    __tablename__ = "feature_toggle_history"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(
+        String(100),
+        ForeignKey("feature_toggles.name", ondelete="CASCADE"),
+        index=True,
+    )
+    at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+    by: Mapped[str] = mapped_column(String(100), default="", server_default="")
+    from_state: Mapped[str | None] = mapped_column(String(16))
+    to_state: Mapped[str] = mapped_column(String(16))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+
+
+class FeatureTester(Base):
+    """An address on the testers allowlist: where a ``testers`` toggle is on."""
+
+    __tablename__ = "feature_testers"
+
+    ip: Mapped[str] = mapped_column(String(64), primary_key=True)
+    label: Mapped[str] = mapped_column(String(200), default="", server_default="")

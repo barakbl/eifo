@@ -35,6 +35,8 @@ from eifo_api.routers import (
 )
 from eifo_api.static import mount_client, mount_images
 from eifo_api.tmdb import TmdbLookup
+from eifo_api.toggles import ToggleConfig, features_router
+from eifo_api.toggles import router as toggles_router
 from eifo_core.db import create_engine_from_settings, make_session_factory, require_schema
 from eifo_core.fts import ensure_search_triggers, missing_triggers
 from eifo_core.match import FoldedTitles
@@ -133,6 +135,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     key = settings.tmdb_api_key
     app.state.tmdb = TmdbLookup(key.get_secret_value()) if key else None
     app.state.rate_limits = {}
+    # Read once, from MIFAL_ADMIN_TOKEN, MIFAL_SMOKE_TOKEN and MIFAL_TRUSTED_PROXIES.
+    app.state.toggle_config = ToggleConfig.from_env()
 
     install_error_handlers(app)
     install_log_filters()
@@ -166,6 +170,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Not gated either: /metrics answers only to its own token, and the gate
     # is how a browser signed in to Eifo gets into Grafana.
     app.include_router(monitoring.router, prefix=API_PREFIX)
+
+    # mifal's toggle contract: not gated and not under the API prefix, since it
+    # answers only to its own tokens (a 401 otherwise), and the features list
+    # is public by design - it is what the page asks before anybody signs in.
+    app.include_router(toggles_router)
+    app.include_router(features_router, prefix=API_PREFIX)
 
     # Before the client: its catch-all would otherwise answer /mcp and the
     # OAuth endpoints with the web app.

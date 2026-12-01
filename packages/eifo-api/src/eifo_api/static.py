@@ -33,7 +33,7 @@ IMAGE_CACHE_CONTROL = "public, max-age=31536000, immutable"
 CLIENT_CACHE_CONTROL = "public, max-age=60"
 
 #: Paths that belong to the API. A 404 under one of these is a real 404.
-API_PREFIXES = ("/api/", "/docs", "/redoc", "/openapi.json", "/images/")
+API_PREFIXES = ("/api/", "/docs", "/redoc", "/openapi.json", "/images/", "/__mifal/")
 
 #: Client subdirectories served verbatim when present.
 ASSET_DIRS = ("css", "js", "assets")

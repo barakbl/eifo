@@ -1135,6 +1135,16 @@ Three deliberate choices, in case you were about to ask:
   consecutive *successful* syncs before it is marked gone, and a sync returning far fewer
   items than last time aborts as suspicious instead of wiping a service clean.
 
+## Feature toggles
+
+Eifo hosts mifal's `/__mifal/` toggle contract: a feature can be **Off**, **Testers**
+(only addresses on a testers list) or **On**, switched without a deploy. Set
+`MIFAL_ADMIN_TOKEN`, `MIFAL_SMOKE_TOKEN` and `MIFAL_TRUSTED_PROXIES` in the API's
+environment (empty in `.env.example`); unset tokens refuse every caller. Code asks
+`is_on(request, name)` (from `eifo_api.toggles`), and the web app reads
+`GET /api/v1/features` through `web/js/features.js`. Details in
+[docs/toggles.md](docs/toggles.md).
+
 ## Hack on it
 
 **Pull requests are welcome, and new sources are the most useful thing you can add.**

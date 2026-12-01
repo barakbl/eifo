@@ -37,7 +37,15 @@ CACHEABLE_PREFIXES = (
 #: one of their own: a run log is the catalog's inside voice - source keys,
 #: failure messages, occasionally a URL - and none of it belongs in a shared
 #: cache because a page happened to render it.
-PRIVATE_PREFIXES = ("/api/v1/me", "/api/v1/auth", "/api/v1/admin", "/api/v1/reviews")
+PRIVATE_PREFIXES = (
+    "/api/v1/me",
+    "/api/v1/auth",
+    "/api/v1/admin",
+    "/api/v1/reviews",
+    # The toggle contract, and the list of what is on for this caller's address.
+    "/__mifal",
+    "/api/v1/features",
+)
 
 
 def etag_for(body: bytes) -> str:

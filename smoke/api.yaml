@@ -1,0 +1,47 @@
+# Production smoke checks for Eifo. Read-only: GET only, nothing is written.
+# Reads go through the smoke session (auth: session), which also works on a
+# members-only instance. /me/* read the smoke user's own data only.
+- name: health (meta)
+  path: /api/v1/meta
+  status: 200
+  json_keys: [version, title_count, sources]
+  max_latency_ms: 2000
+  auth: session
+
+- name: titles search
+  path: /api/v1/titles?page_size=5
+  json_keys: [items, page, page_size, total]
+  max_latency_ms: 3000
+  auth: session
+
+- name: sources
+  path: /api/v1/sources
+  max_latency_ms: 2000
+  auth: session
+
+- name: genres
+  path: /api/v1/genres
+  max_latency_ms: 2000
+  auth: session
+
+- name: whats new
+  path: /api/v1/whats-new
+  json_keys: [items, total]
+  max_latency_ms: 3000
+  auth: session
+
+- name: service stats
+  path: /api/v1/stats/services
+  max_latency_ms: 5000
+  auth: session
+
+- name: me
+  path: /api/v1/me
+  json_keys: [user, csrf_token]
+  max_latency_ms: 2000
+  auth: session
+
+- name: for you
+  path: /api/v1/me/for-you
+  max_latency_ms: 8000
+  auth: session

@@ -20,6 +20,10 @@ class FallbackModel:
     on the member's screen and a second model would repeat or contradict it, so
     the error goes up. ``used`` says which model produced the last stream, for
     the cost and notice code (the fallback is another provider).
+
+    ``used`` is per instance: build one ``FallbackModel`` per turn, and have the
+    turn loop (#199) and the notice (#204) read it, show the provider that
+    answered, and price the turn with that profile.
     """
 
     def __init__(self, primary: ChatModel, secondary: ChatModel) -> None:

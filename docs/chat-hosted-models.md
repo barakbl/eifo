@@ -31,6 +31,19 @@ Everyone keeps the free local model. A member whose `members.chat_tier` is
 - The fallback profile is another provider and receives the same content, so its
   `provider` must be in the notice too.
 
+## Required before members get a profile with a fallback
+
+These are acceptance items for the turn loop (#199) and the notice (#204). Do
+not turn on `[chat.tiers]` or `[chat.fallbacks]` for members until both hold:
+
+- After each turn, read `FallbackModel.used` (build a fresh `FallbackModel` per
+  turn, so concurrent turns do not share it), show the provider that actually
+  answered, and price the turn with that profile's `ChatPrice`.
+- The notice shows again when the fallback's `Profile.notice_key` differs from
+  the one the member accepted, or the first-use notice names both the primary
+  and the fallback provider. Until then, leave `[chat.fallbacks]` unset.
+- The turn loop sets `ModelRequest.extra["user_id"]` from `salted_user_hash`.
+
 ## Money
 
 `projected_cost_micro_usd(price, per_turn_usage, turns)` gives the projected cost

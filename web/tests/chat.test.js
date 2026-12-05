@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { before, describe, it } from "node:test";
+
+import { translate } from "../js/i18n.js";
+import { pageTabs } from "../js/router.js";
+import { classifyError, configState } from "../js/views/chat.js";
+
+/* A just-enough DOM: elements and text nodes, no HTML parsing. Because nothing
+ * here can parse markup, "no element was created for hostile text" is checkable
+ * by walking the tree. */
+class TextNode {
+  constructor(text) {
+    this.nodeType = 3;
+    this.textContent = text;
+  }
+}
+class Element {
+  constructor(tag) {
+    this.nodeType = 1;
+    this.tag = tag;
+    this.attrs = {};
+    this.children = [];
+    this.dataset = {};
+    this.className = "";
+    this._text = null;
+    this.style = { setProperty() {} };
+  }
+  set textContent(value) {
+    this._text = String(value);
+    this.children = [];
+  }
+  get textContent() {
+    return this._text ?? this.children.map((c) => c.textContent).join("");
+  }
+  setAttribute(key, value) {
+    this.attrs[key] = value;
+  }
+  addEventListener() {}
+  append(...nodes) {
+    this.children.push(...nodes);
+  }
+}
+
+function walk(node, visit) {
+  visit(node);
+  for (const child of node.children ?? []) walk(child, visit);
+}
+
+const t = (key, values) => translate("en", key, values);
+let chat;
+
+before(async () => {
+  globalThis.document = {
+    createElement: (tag) => new Element(tag),
+    createElementNS: (_ns, tag) => new Element(tag),
+    createTextNode: (text) => new TextNode(text),
+  };
+  chat = await import("../js/chatrender.js");
+});
+
+const card = (id) => ({ id, title: `Film ${id}`, availability: [] });
+
+describe("renderText", () => {
+  it("keeps hostile text as a text node", () => {
+    const nodes = chat.renderText("<img src=x onerror=alert(1)>", [], new Set());
+    assert.equal(nodes.length, 1);
+    assert.equal(nodes[0].nodeType, 3);
+    assert.equal(nodes[0].textContent, "<img src=x onerror=alert(1)>");
+  });
+
+  it("links only ids the server returned", () => {
+    const links = [
+      { id: 1, start: 4, end: 9 },
+      { id: 99, start: 13, end: 17 },
+    ];
+    const nodes = chat.renderText("Try Alpha or Beta", links, new Set([1]));
+    assert.deepEqual(
+      nodes.map((n) => [n.tag ?? "text", n.textContent]),
+      [
+        ["text", "Try "],
+        ["a", "Alpha"],
+        ["text", " or Beta"],
+      ],
+    );
+    assert.equal(nodes[1].attrs.href, "#/title/1");
+  });
+
+  it("counts offsets in code points, not UTF-16 units", () => {
+    const nodes = chat.renderText("🎬 Alpha", [{ id: 1, start: 2, end: 7 }], new Set([1]));
+    assert.equal(nodes[1].textContent, "Alpha");
+  });
+
+  it("ignores bad, out-of-range and overlapping offsets", () => {
+    const links = [
+      { id: 1, start: -1, end: 3 },
+      { id: 1, start: 2, end: 99 },
+      { id: 1, start: 3, end: 3 },
+      { id: 1, start: 0, end: 4 },
+      { id: 1, start: 2, end: 6 },
+    ];
+    const nodes = chat.renderText("abcdefgh", links, new Set([1]));
+    assert.equal(nodes.map((n) => n.textContent).join(""), "abcdefgh");
+    assert.equal(nodes.filter((n) => n.tag === "a").length, 1);
+  });
+});
+
+describe("renderCards", () => {
+  it("shows +N more only when the total exceeds the cards", () => {
+    const some = chat.renderCards(
+      { cards: [card(1), card(2)], total: 5, catalog_href: "#/?q=x" },
+      "en",
+      t,
+    );
+    assert.match(some.textContent, /\+3 more/);
+    assert.match(some.textContent, /Open in catalog/);
+
+    const all = chat.renderCards({ cards: [card(1)], total: 1, catalog_href: null }, "en", t);
+    assert.doesNotMatch(all.textContent, /more/);
+    assert.doesNotMatch(all.textContent, /Open in catalog/);
+  });
+
+  it("drops a catalog link that is not an in-app hash", () => {
+    for (const href of ["javascript:alert(1)", "https://evil.example/", "//x", ""]) {
+      const node = chat.renderCards({ cards: [card(1)], total: 1, catalog_href: href }, "en", t);
+      assert.doesNotMatch(node.textContent, /Open in catalog/, href);
+    }
+  });
+});
+
+describe("renderMessage", () => {
+  it("builds nodes only, leaves an ungrounded id plain, and has the feedback slot", () => {
+    const node = chat.renderMessage(
+      [
+        { type: "text", kind: "heading", text: "<b>Hi</b>", links: [] },
+        { type: "results", cards: [card(1)], total: 1, pills: ["Comedy"] },
+        { type: "text", kind: "why", text: "Because Alpha", links: [{ id: 7, start: 8, end: 13 }] },
+      ],
+      { language: "en", t, withFeedback: true },
+    );
+    const tags = [];
+    let slot = false;
+    walk(node, (n) => {
+      if (n.tag) tags.push(`${n.tag}.${n.className}`);
+      if (n.dataset?.slot === "feedback") slot = true;
+    });
+    assert.ok(!tags.some((tag) => tag.startsWith("b.")));
+    assert.ok(!tags.includes("a.chat__link"));
+    assert.match(node.textContent, /<b>Hi<\/b>/);
+    assert.match(node.textContent, /Comedy/);
+    assert.ok(slot);
+  });
+});
+
+describe("chat states and tabs", () => {
+  it("classifies errors leniently", () => {
+    assert.equal(classifyError({ status: 429 }), "quota");
+    assert.equal(classifyError({ code: "daily_quota" }), "quota");
+    assert.equal(classifyError({ code: "busy" }), "busy");
+    assert.equal(classifyError({ status: 503 }), "unavailable");
+    assert.equal(classifyError({ code: "boom" }), "error");
+  });
+
+  it("picks the first state from the config", () => {
+    assert.equal(configState({ available: false }), "unavailable");
+    assert.equal(configState({ available: true, turns_left: 0 }), "quota");
+    assert.equal(configState({ available: true, turns_left: null }), "ready");
+  });
+
+  it("shows the chat tab only to a signed-in member with the toggle", () => {
+    const has = (opts) => pageTabs(opts).some((tab) => tab.route === "chat");
+    assert.equal(has({ signedIn: true, chat: true }), true);
+    assert.equal(has({ signedIn: true }), false);
+    assert.equal(has({ signedIn: false, chat: true }), false);
+  });
+});

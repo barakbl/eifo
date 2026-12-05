@@ -1,0 +1,324 @@
+/* `#/chat` - ask for something to watch, in words.
+ *
+ * Slow mode: a turn takes 10-30 seconds, so the page says at every moment what
+ * is happening (queue place, the model's current search, elapsed time) and lets
+ * the member stop it. Behind the `eifo-193-chat` toggle.
+ */
+
+import { ApiError, getChatConfig } from "../api.js";
+import { renderMessage, renderUserMessage } from "../chatrender.js";
+import { streamTurn } from "../chatstream.js";
+import { hasFeature } from "../features.js";
+import { el, replace, stateBlock } from "../ui.js";
+
+export const CHAT_FEATURE = "eifo-193-chat";
+/** Seconds before the "still working" hint appears. */
+export const ELAPSED_HINT_SECONDS = 5;
+
+/**
+ * Which state an error belongs to. Codes and statuses for busy and quota are
+ * owned by the slow-mode ticket, so this matches leniently.
+ */
+export function classifyError({ code = "", status = 0 } = {}) {
+  const c = String(code).toLowerCase();
+  if (status === 429 || c.includes("quota") || c.includes("limit")) return "quota";
+  if (c.includes("busy") || c.includes("queue_full")) return "busy";
+  if (status === 503 || c.includes("unavailable")) return "unavailable";
+  return "error";
+}
+
+/** The config's state before any message: unavailable, quota or ready. */
+export function configState(config) {
+  if (!config || config.available === false) return "unavailable";
+  if (config.turns_left === 0) return "quota";
+  return "ready";
+}
+
+function formatReset(value, language) {
+  const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(language, { hour: "2-digit", minute: "2-digit", weekday: "short" });
+}
+
+export function createChatView({ mount, app, router }) {
+  return async function render() {
+    const { t, language, user } = app.get();
+
+    if (!user || !hasFeature(CHAT_FEATURE)) {
+      replace(
+        mount,
+        el(
+          "div",
+          { class: "shell" },
+          stateBlock({
+            title: t("chat.featureOff"),
+            actionLabel: t("mylist.browse"),
+            onAction: () => router.navigate("home"),
+          }),
+        ),
+      );
+      return null;
+    }
+
+    let controller = null;
+    let timer = null;
+    let conversationId = null;
+    let running = false;
+    let startedAt = 0;
+    let tornDown = false;
+
+    const thread = el("div", { class: "chat__thread" });
+    const banner = el("div", { class: "chat__banner" });
+    const queueLine = el("p", {
+      class: "chat__queue",
+      role: "status",
+      "aria-live": "polite",
+      hidden: true,
+    });
+    const statusLine = el("p", {
+      class: "chat__status",
+      role: "status",
+      "aria-live": "polite",
+    });
+    const hint = el("p", {
+      class: "chat__hint",
+      role: "status",
+      "aria-live": "polite",
+      hidden: true,
+    });
+    const empty = el("div", { class: "chat__empty" }, [
+      el("p", { class: "chat__emptytitle", text: t("chat.empty") }),
+      // Ticket 10 puts the starter chips here.
+      el("div", { class: "chat__starters", dataset: { slot: "starters" } }),
+    ]);
+    const input = el("textarea", {
+      class: "chat__input",
+      rows: "1",
+      maxlength: "2000",
+      placeholder: t("chat.placeholder"),
+      "aria-label": t("chat.placeholder"),
+    });
+    const sendButton = el("button", {
+      class: "button chat__send",
+      type: "submit",
+      text: t("chat.send"),
+    });
+    const stopButton = el("button", {
+      class: "button chat__stop",
+      type: "button",
+      text: t("chat.stop"),
+      hidden: true,
+      onClick: () => stop(),
+    });
+    const composer = el("form", { class: "chat__composer" }, [input, sendButton, stopButton]);
+
+    const page = el("section", { class: "chat shell" }, [
+      el("h2", { class: "chat__title", text: t("chat.title") }),
+      banner,
+      el("div", { class: "chat__scroll" }, [empty, thread]),
+      el("div", { class: "chat__live" }, [queueLine, statusLine, hint]),
+      composer,
+    ]);
+    replace(mount, page);
+
+    function showBanner(kind, text) {
+      // A stop is the member's own doing: announce it calmly, not as an alert.
+      const role = kind === "stopped" || kind === "busy" ? "status" : "alert";
+      replace(
+        banner,
+        text ? el("p", { class: `chat__notice chat__notice--${kind}`, role, text }) : null,
+      );
+    }
+
+    function setRunning(value) {
+      running = value;
+      sendButton.disabled = value;
+      input.disabled = value;
+      stopButton.hidden = !value;
+      page.classList.toggle("chat--running", value);
+      if (!value) {
+        clearInterval(timer);
+        timer = null;
+        queueLine.hidden = true;
+        hint.hidden = true;
+        statusLine.textContent = "";
+      }
+    }
+
+    function describe(kind, extra = {}) {
+      if (kind === "quota") {
+        const when = formatReset(extra.resetAt, language);
+        return when ? t("chat.quotaAt", { time: when }) : t("chat.quota");
+      }
+      return t(`chat.${kind}`);
+    }
+
+    function lockOut(kind, extra) {
+      showBanner(kind, describe(kind, extra));
+      if (kind === "unavailable" || kind === "quota") {
+        input.disabled = true;
+        sendButton.disabled = true;
+      }
+    }
+
+    function handle(event, data, turn) {
+      switch (event) {
+        case "turn":
+          if (Number.isInteger(data?.conversation_id)) conversationId = data.conversation_id;
+          break;
+        case "queue":
+          if (Number.isInteger(data?.position) && data.position > 0) {
+            queueLine.textContent = t("chat.queue", { position: data.position });
+            queueLine.hidden = false;
+          }
+          break;
+        case "status":
+          queueLine.hidden = true;
+          statusLine.textContent = String(data?.label ?? "");
+          turn.pills.set(data?.call_id, data?.pills);
+          break;
+        case "results":
+          turn.items.push({ type: "results", ...data, pills: data?.pills ?? turn.pills.get(data?.call_id) });
+          paint(turn);
+          break;
+        case "text":
+          turn.items.push({ type: "text", ...data });
+          paint(turn);
+          break;
+        case "done":
+          turn.done = true;
+          break;
+        case "error":
+          turn.failure = { code: data?.code ?? "", resetAt: data?.reset_at };
+          break;
+        default:
+          break;
+      }
+    }
+
+    function paint(turn) {
+      const node = renderMessage(turn.items, { language, t, withFeedback: false });
+      if (turn.node) turn.node.replaceWith(node);
+      else thread.append(node);
+      turn.node = node;
+      reveal(node);
+    }
+
+    /** Keep the newest content in view above the sticky composer. */
+    function reveal(node) {
+      if (typeof node?.scrollIntoView !== "function") return;
+      const calm =
+        typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+      node.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+    }
+
+    async function send() {
+      const message = input.value.trim();
+      if (!message || running) return;
+      input.value = "";
+      empty.hidden = true;
+      showBanner("", "");
+      const sent = renderUserMessage(message);
+      thread.append(sent);
+      reveal(sent);
+      setRunning(true);
+
+      controller = new AbortController();
+      startedAt = Date.now();
+      timer = setInterval(() => {
+        const seconds = Math.floor((Date.now() - startedAt) / 1000);
+        if (seconds >= ELAPSED_HINT_SECONDS) {
+          hint.textContent = t("chat.elapsed", { seconds });
+          hint.hidden = false;
+        }
+      }, 1000);
+
+      const turn = { items: [], pills: new Map(), node: null, failure: null, done: false };
+      let stopped = false;
+      let threw = false;
+      try {
+        for await (const { event, data } of streamTurn({
+          message,
+          conversationId,
+          lang: language,
+          signal: controller.signal,
+        })) {
+          handle(event, data, turn);
+        }
+        stopped = controller.signal.aborted;
+      } catch (error) {
+        if (tornDown) return;
+        threw = true;
+        const kind =
+          error instanceof ApiError
+            ? classifyError({ status: error.status })
+            : "error";
+        const resetAt = error instanceof ApiError ? error.detail : undefined;
+        lockOut(kind, { resetAt });
+      }
+      if (tornDown) return;
+      let failed = false;
+      if (turn.failure) {
+        failed = true;
+        lockOut(classifyError({ code: turn.failure.code }), { resetAt: turn.failure.resetAt });
+      } else if (stopped) {
+        failed = true;
+        showBanner("stopped", t("chat.stopped"));
+      } else if (threw) {
+        failed = true;
+      } else if (!turn.done) {
+        // The stream ended without `done` or `error`: the connection was cut.
+        failed = true;
+        lockOut("error");
+      }
+      controller = null;
+      const keepLocked = banner.querySelector(".chat__notice--quota, .chat__notice--unavailable");
+      setRunning(false);
+      // Give the member their words back so a retry is one keypress.
+      if (failed && !input.value) input.value = message;
+      if (keepLocked) {
+        input.disabled = true;
+        sendButton.disabled = true;
+      } else {
+        input.focus();
+      }
+    }
+
+    function stop() {
+      controller?.abort();
+    }
+
+    composer.addEventListener("submit", (event) => {
+      event.preventDefault();
+      send();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        send();
+      }
+    });
+    const onEscape = (event) => {
+      if (event.key === "Escape" && running) stop();
+    };
+    document.addEventListener("keydown", onEscape);
+
+    // The config decides the first state; a failure to read it is an error,
+    // not "unavailable" - the member can still try a message.
+    try {
+      const config = await getChatConfig();
+      const state = configState(config);
+      if (state !== "ready") lockOut(state, { resetAt: config?.resets_at ?? config?.reset_at });
+    } catch (error) {
+      showBanner("error", t("chat.error"));
+      if (error?.name === "AbortError") return null;
+    }
+
+    return () => {
+      tornDown = true;
+      controller?.abort();
+      clearInterval(timer);
+      document.removeEventListener("keydown", onEscape);
+    };
+  };
+}

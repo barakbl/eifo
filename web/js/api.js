@@ -84,6 +84,46 @@ async function request(path, { signal, method = "GET", body } = {}) {
   return response.status === 204 ? null : response.json();
 }
 
+/** The chat panel's settings: availability, model label, turns left today. */
+export function getChatConfig(options) {
+  return request("/me/chat/config", options);
+}
+
+/**
+ * Open a chat turn: a POST whose answer is a stream of server-sent events.
+ *
+ * Returns the raw `Response` so the caller can read `response.body`. Not
+ * routed through `request()`, which would wait for a whole JSON body.
+ */
+export async function postChatTurn(
+  { message, conversationId = null, lang = null, signal } = {},
+  fetchImpl = globalThis.fetch,
+) {
+  const headers = { "Content-Type": "application/json", Accept: "text/event-stream" };
+  if (csrfToken) headers[CSRF_HEADER] = csrfToken;
+  const payload = { message };
+  if (conversationId !== null && conversationId !== undefined) {
+    payload.conversation_id = conversationId;
+  }
+  if (lang) payload.lang = lang;
+
+  let response;
+  try {
+    response = await fetchImpl(`${BASE}/me/chat/turns`, {
+      signal,
+      method: "POST",
+      headers,
+      credentials: "same-origin",
+      body: JSON.stringify(payload),
+    });
+  } catch (cause) {
+    if (cause?.name === "AbortError") throw cause;
+    throw new ApiError("Network request failed", { offline: true });
+  }
+  if (!response.ok) throw await errorFromResponse(response);
+  return response;
+}
+
 /** Build a titles query from filter state plus paging. */
 export function titlesQuery(filters = {}, { page = 1, pageSize = 24 } = {}) {
   const params = new URLSearchParams();

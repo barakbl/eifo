@@ -1,0 +1,7 @@
+{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"glm","system_fingerprint":"b1-test","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"glm","system_fingerprint":"b1-test","choices":[{"index":0,"delta":{"content":"<thi"},"finish_reason":null}]}
+{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"glm","system_fingerprint":"b1-test","choices":[{"index":0,"delta":{"content":"nk>The user wants a "},"finish_reason":null}]}
+{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"glm","system_fingerprint":"b1-test","choices":[{"index":0,"delta":{"content":"film.</th"},"finish_reason":null}]}
+{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"glm","system_fingerprint":"b1-test","choices":[{"index":0,"delta":{"content":"ink>\n\nTry Parasite."},"finish_reason":null}]}
+{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"glm","system_fingerprint":"b1-test","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1764000000,"model":"glm","system_fingerprint":"b1-test","choices":[],"usage":{"prompt_tokens":50,"completion_tokens":20,"total_tokens":70}}

@@ -33,7 +33,17 @@ def build_model(profile: Profile) -> ChatModel:
 
 
 def _openai(profile: Profile) -> ChatModel:
-    raise NotImplementedError("the openai adapter arrives in ticket 3 (#193)")
+    # Imported here so the API starts without the ``chat`` extra until a chat
+    # profile is actually built.
+    try:
+        from eifo_api.chat.models.openai_compat import OpenAICompatModel
+    except ModuleNotFoundError as exc:
+        if exc.name != "openai":
+            raise
+        raise RuntimeError("the openai chat adapter needs the SDK: install eifo-api[chat]") from exc
+    from eifo_core.settings import get_settings
+
+    return OpenAICompatModel(profile, timeout_seconds=get_settings().chat.provider_timeout_seconds)
 
 
 register_adapter("openai", _openai)

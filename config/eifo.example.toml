@@ -342,6 +342,9 @@ nightly = "03:00"
 [chat]
 # Which profile everyone uses (a later change may pick one per member).
 active = "local"
+# Seconds to wait on a model: connecting, and for each chunk of its answer
+# (so also for the first byte). Past it the turn ends as "unavailable".
+provider_timeout_seconds = 30
 
 [chat.profiles.local]
 # "openai" speaks the OpenAI-compatible chat API, which local runtimes serve.

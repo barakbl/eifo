@@ -7,6 +7,7 @@ ENV UV_COMPILE_BYTECODE=1 \
 
 WORKDIR /app
 
+# --extra chat adds eifo-api's OpenAI SDK for the chat assistant.
 # Dependency layer: cached until the lockfile or a package manifest changes.
 COPY pyproject.toml uv.lock ./
 COPY packages/eifo-core/pyproject.toml packages/eifo-core/
@@ -15,13 +16,13 @@ COPY packages/eifo-fetcher/pyproject.toml packages/eifo-fetcher/
 # The remote MCP connector serves eifo-mcp's tools, so the API depends on it.
 COPY packages/eifo-mcp/pyproject.toml packages/eifo-mcp/
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-install-workspace --no-dev --no-editable
+    uv sync --locked --all-packages --extra chat --no-install-workspace --no-dev --no-editable
 
 COPY packages/ packages/
 # --no-editable copies the packages into the venv, so the runtime stage needs
 # only /app/.venv and not the source tree.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-editable
+    uv sync --locked --all-packages --extra chat --no-dev --no-editable
 
 
 FROM python:3.12-slim-bookworm AS runtime

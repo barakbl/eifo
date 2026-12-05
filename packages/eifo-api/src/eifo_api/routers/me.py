@@ -42,7 +42,7 @@ from eifo_core.models import (
     User,
     UserItem,
 )
-from eifo_core.tokens import hash_token, new_api_token
+from eifo_core.tokens import CHAT_TOKEN_NAME, hash_token, new_api_token
 from eifo_core.types import utcnow
 
 router = APIRouter(tags=["user"])
@@ -122,7 +122,12 @@ def list_my_tokens(principal: PrincipalDep, session: SessionDep) -> list[ApiToke
         select(ApiToken)
         # Only the ones made here. An app's hourly tokens belong to its
         # connection, listed and revoked under "Connected apps".
-        .where(ApiToken.user_id == principal.user.id, ApiToken.client_id.is_(None))
+        .where(
+            ApiToken.user_id == principal.user.id,
+            ApiToken.client_id.is_(None),
+            # The chat assistant's hourly token is not the member's to manage.
+            ApiToken.name != CHAT_TOKEN_NAME,
+        )
         .order_by(ApiToken.created_at.desc())
     ).all()
     return [
@@ -161,7 +166,13 @@ def create_my_token(
             status_code=403,
             detail="Sign in to issue a token. A token cannot issue another one.",
         )
-    made_here = [token for token in principal.user.api_tokens if token.client_id is None]
+    if body.name.strip() == CHAT_TOKEN_NAME:
+        raise HTTPException(status_code=422, detail="That name is reserved. Pick another.")
+    made_here = [
+        token
+        for token in principal.user.api_tokens
+        if token.client_id is None and token.name != CHAT_TOKEN_NAME
+    ]
     if len(made_here) >= MAX_TOKENS:
         raise HTTPException(
             status_code=409,
@@ -205,6 +216,7 @@ def revoke_my_token(
         select(ApiToken).where(
             ApiToken.user_id == principal.user.id,
             ApiToken.token_hash.startswith(hint),
+            ApiToken.name != CHAT_TOKEN_NAME,
         )
     ).first()
     if row is None:

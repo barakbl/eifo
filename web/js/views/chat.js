@@ -69,13 +69,23 @@ export function createChatView({ mount, app, router }) {
 
     const thread = el("div", { class: "chat__thread" });
     const banner = el("div", { class: "chat__banner" });
-    const queueLine = el("p", { class: "chat__queue", hidden: true });
+    const queueLine = el("p", {
+      class: "chat__queue",
+      role: "status",
+      "aria-live": "polite",
+      hidden: true,
+    });
     const statusLine = el("p", {
       class: "chat__status",
       role: "status",
       "aria-live": "polite",
     });
-    const hint = el("p", { class: "chat__hint", hidden: true });
+    const hint = el("p", {
+      class: "chat__hint",
+      role: "status",
+      "aria-live": "polite",
+      hidden: true,
+    });
     const empty = el("div", { class: "chat__empty" }, [
       el("p", { class: "chat__emptytitle", text: t("chat.empty") }),
       // Ticket 10 puts the starter chips here.
@@ -112,7 +122,12 @@ export function createChatView({ mount, app, router }) {
     replace(mount, page);
 
     function showBanner(kind, text) {
-      replace(banner, text ? el("p", { class: `chat__notice chat__notice--${kind}`, role: "alert", text }) : null);
+      // A stop is the member's own doing: announce it calmly, not as an alert.
+      const role = kind === "stopped" || kind === "busy" ? "status" : "alert";
+      replace(
+        banner,
+        text ? el("p", { class: `chat__notice chat__notice--${kind}`, role, text }) : null,
+      );
     }
 
     function setRunning(value) {
@@ -170,6 +185,9 @@ export function createChatView({ mount, app, router }) {
           turn.items.push({ type: "text", ...data });
           paint(turn);
           break;
+        case "done":
+          turn.done = true;
+          break;
         case "error":
           turn.failure = { code: data?.code ?? "", resetAt: data?.reset_at };
           break;
@@ -183,6 +201,15 @@ export function createChatView({ mount, app, router }) {
       if (turn.node) turn.node.replaceWith(node);
       else thread.append(node);
       turn.node = node;
+      reveal(node);
+    }
+
+    /** Keep the newest content in view above the sticky composer. */
+    function reveal(node) {
+      if (typeof node?.scrollIntoView !== "function") return;
+      const calm =
+        typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+      node.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
     }
 
     async function send() {
@@ -191,7 +218,9 @@ export function createChatView({ mount, app, router }) {
       input.value = "";
       empty.hidden = true;
       showBanner("", "");
-      thread.append(renderUserMessage(message));
+      const sent = renderUserMessage(message);
+      thread.append(sent);
+      reveal(sent);
       setRunning(true);
 
       controller = new AbortController();
@@ -204,8 +233,9 @@ export function createChatView({ mount, app, router }) {
         }
       }, 1000);
 
-      const turn = { items: [], pills: new Map(), node: null, failure: null };
+      const turn = { items: [], pills: new Map(), node: null, failure: null, done: false };
       let stopped = false;
+      let threw = false;
       try {
         for await (const { event, data } of streamTurn({
           message,
@@ -218,6 +248,7 @@ export function createChatView({ mount, app, router }) {
         stopped = controller.signal.aborted;
       } catch (error) {
         if (tornDown) return;
+        threw = true;
         const kind =
           error instanceof ApiError
             ? classifyError({ status: error.status })
@@ -226,14 +257,25 @@ export function createChatView({ mount, app, router }) {
         lockOut(kind, { resetAt });
       }
       if (tornDown) return;
+      let failed = false;
       if (turn.failure) {
+        failed = true;
         lockOut(classifyError({ code: turn.failure.code }), { resetAt: turn.failure.resetAt });
       } else if (stopped) {
+        failed = true;
         showBanner("stopped", t("chat.stopped"));
+      } else if (threw) {
+        failed = true;
+      } else if (!turn.done) {
+        // The stream ended without `done` or `error`: the connection was cut.
+        failed = true;
+        lockOut("error");
       }
       controller = null;
       const keepLocked = banner.querySelector(".chat__notice--quota, .chat__notice--unavailable");
       setRunning(false);
+      // Give the member their words back so a retry is one keypress.
+      if (failed && !input.value) input.value = message;
       if (keepLocked) {
         input.disabled = true;
         sendButton.disabled = true;

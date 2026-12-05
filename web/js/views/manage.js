@@ -847,7 +847,7 @@ function memberRow(row, { t, user, refresh, problem, chat = null }) {
               onClick: () => act(() => removeMember(row.email)),
             }),
           ]),
-    chat && !isSelf ? quotaControl(chat, { t, act }) : null,
+    chat && !isSelf ? quotaControl(chat, { t, act, email: row.email, problem }) : null,
   ]);
 }
 
@@ -857,7 +857,8 @@ export function chatByEmail(list) {
 }
 
 /* The daily chat turns of one member: a number, "block" (0) or back to the default. */
-function quotaControl(chat, { t, act }) {
+function quotaControl(chat, { t, act, email, problem }) {
+  const who = { email };
   const input = el("input", {
     class: "input input--narrow",
     type: "number",
@@ -865,7 +866,7 @@ function quotaControl(chat, { t, act }) {
     step: "1",
     value: chat.override ?? "",
     placeholder: String(chat.quota),
-    "aria-label": t("chatadmin.quotaInput"),
+    "aria-label": t("chatadmin.quotaInput", who),
   });
   const save = (quota) => act(() => setChatQuota(chat.user_id, quota));
   return el("span", { class: "members__chat" }, [
@@ -881,21 +882,29 @@ function quotaControl(chat, { t, act }) {
       class: "button button--quiet",
       type: "button",
       text: t("chatadmin.save"),
+      "aria-label": `${t("chatadmin.save")}: ${email}`,
       onClick: () => {
         const value = Number.parseInt(input.value, 10);
-        if (Number.isInteger(value) && value >= 0) save(value);
+        if (Number.isInteger(value) && value >= 0) {
+          problem.textContent = "";
+          save(value);
+        } else {
+          problem.textContent = t("chatadmin.quotaInvalid");
+        }
       },
     }),
     el("button", {
       class: "button button--quiet",
       type: "button",
       text: t("chatadmin.block"),
+      "aria-label": `${t("chatadmin.block")}: ${email}`,
       onClick: () => save(0),
     }),
     el("button", {
       class: "button button--quiet",
       type: "button",
       text: t("chatadmin.reset"),
+      "aria-label": `${t("chatadmin.reset")}: ${email}`,
       onClick: () => save(null),
     }),
   ]);

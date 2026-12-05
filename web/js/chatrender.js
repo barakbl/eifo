@@ -126,6 +126,7 @@ export function renderRefineChips(results, t, onRefine) {
 export function renderFeedbackSlot(t, onVote = null) {
   const buttons = new Map();
   const slot = el("div", { class: "chat__fb", dataset: { slot: "feedback" } });
+  const failed = el("span", { class: "chat__fberror", role: "status" });
   for (const [value, emoji, label] of [
     ["up", "👍", t("chat.thumbsUp")],
     ["down", "👎", t("chat.thumbsDown")],
@@ -142,6 +143,8 @@ export function renderFeedbackSlot(t, onVote = null) {
     slot.append(button);
     if (!onVote) continue;
     button.addEventListener("click", async () => {
+      failed.textContent = "";
+      delete slot.dataset.error;
       const before = new Map([...buttons].map(([v, b]) => [v, b.getAttribute("aria-pressed")]));
       for (const [v, b] of buttons) {
         b.setAttribute("aria-pressed", v === value ? "true" : "false");
@@ -152,11 +155,13 @@ export function renderFeedbackSlot(t, onVote = null) {
       } catch {
         for (const [v, b] of buttons) b.setAttribute("aria-pressed", before.get(v));
         slot.dataset.error = "true";
+        failed.textContent = t("chat.feedbackFailed");
       } finally {
         for (const b of buttons.values()) b.disabled = false;
       }
     });
   }
+  slot.append(failed);
   return slot;
 }
 

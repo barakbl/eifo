@@ -4033,6 +4033,12 @@ input {
   justify-content: flex-end;
 }
 
+.chat__fberror {
+  color: var(--danger);
+  font-size: 0.85em;
+  margin-inline-start: 0.5em;
+}
+
 .chat__fbbtn {
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line);

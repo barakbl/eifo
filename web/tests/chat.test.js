@@ -206,7 +206,7 @@ describe("renderMessage", () => {
 });
 
 describe("renderFeedbackSlot", () => {
-  const buttons = (slot) => slot.children;
+  const buttons = (slot) => slot.children.slice(0, 2);
 
   it("is inert without a vote handler", () => {
     const slot = chat.renderFeedbackSlot(t);
@@ -235,6 +235,7 @@ describe("renderFeedbackSlot", () => {
     await up.listeners.click();
     assert.equal(up.attrs["aria-pressed"], "false");
     assert.equal(slot.dataset.error, "true");
+    assert.equal(slot.children[2].textContent, t("chat.feedbackFailed"));
   });
 });
 

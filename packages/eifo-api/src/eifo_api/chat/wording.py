@@ -158,6 +158,15 @@ def _join(items: Sequence[str], lang: Lang) -> str:
     return ", ".join(items[:-1]) + last + items[-1]
 
 
+def _he_prefixed(letter: str, name: str) -> str:
+    """Attach a Hebrew one-letter preposition: plain before a Hebrew name, with a
+    hyphen before a Latin one ("ל-Fauda"), so the Latin text does not fuse."""
+    first = name[:1]
+    if "\u05d0" <= first <= "\u05ea":
+        return letter + name
+    return f"{letter}-{name}"
+
+
 def _service_names(args: Mapping[str, Any]) -> list[str]:
     return _strings(args.get("services"))
 
@@ -174,7 +183,7 @@ def _services_phrase(args: Mapping[str, Any], lang: Lang) -> str:
         return "on your services" if lang == "en" else "בשירותים שלך"
     if lang == "en":
         return "on " + _join(names, "en")
-    return "ב-" + ", ".join(names)
+    return _join([_he_prefixed("ב", n) for n in names], "he")
 
 
 def _hours(minutes: int, lang: Lang) -> str:
@@ -293,7 +302,7 @@ def heading(
     services = _services_phrase(args, lang)
     if tool == "similar_to":
         who = seed_title or ("that title" if lang == "en" else "הכותר הזה")
-        lead = f"Titles like {who}" if lang == "en" else f"כותרים דומים ל{who}"
+        lead = f"Titles like {who}" if lang == "en" else f"כותרים דומים {_he_prefixed('ל', who)}"
         if services:
             lead = f"{lead} {services}"
     elif tool == "recommendations":

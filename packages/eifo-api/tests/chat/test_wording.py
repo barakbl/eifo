@@ -255,3 +255,11 @@ def test_language_from_a_tag_or_header() -> None:
 def test_status_label_falls_back_to_search() -> None:
     assert status_label("find", "en") == "Looking up a name"
     assert status_label("nope", "he") == "מחפש בקטלוג"
+
+
+def test_hebrew_latin_names_are_hyphenated_and_services_joined() -> None:
+    assert (
+        heading("similar_to", {"title_id": 7}, "he", seed_title="Fauda") == "כותרים דומים ל-Fauda"
+    )
+    got = heading("search_titles", {"services": ["Netflix", "Disney+"]}, "he")
+    assert "ב-Netflix וב-Disney+" in got

@@ -60,6 +60,7 @@ from eifo_api.chat.wording import (
     status_label,
     why,
 )
+from eifo_api.metrics import chat as chat_metrics
 from eifo_core.models import ChatConversation
 
 logger = logging.getLogger("eifo.api.chat")
@@ -703,6 +704,15 @@ def _record(
             cost_micro_usd=cost,
         )
         lock_on_decline_streak(session, conversation, deps.decline_lock)
+        chat_metrics.observe_turn(
+            outcome=state.outcome,
+            profile=deps.profile.key,
+            first_cards_seconds=(
+                turn.ms_first_cards / 1000 if turn.ms_first_cards is not None else None
+            ),
+            done_seconds=(turn.ms_done or 0) / 1000 if state.started and not _free(state) else None,
+            output_tokens=state.usage.output,
+        )
         return turn.id
 
 

@@ -188,6 +188,23 @@ def replay(session: Session, user_id: int, conversation_id: int) -> list[ChatTur
     )
 
 
+def set_feedback(session: Session, user_id: int, turn_id: int, value: str) -> None:
+    """Record the member's 👍 (``up``) or 👎 (``down``) on one of their own turns.
+
+    A later vote replaces the earlier one.
+
+    Raises:
+        ConversationNotFound: no such turn for this member (missing, or somebody else's).
+    """
+    turn = session.scalars(
+        select(ChatTurn).where(ChatTurn.id == turn_id, ChatTurn.user_id == user_id)
+    ).first()
+    if turn is None:
+        raise ConversationNotFound(turn_id)
+    turn.feedback = value
+    session.commit()
+
+
 def delete_conversation(session: Session, user_id: int, conversation_id: int) -> bool:
     """Delete one of the member's conversations; False if there is no such one."""
     conversation = _owned(session, user_id, conversation_id)

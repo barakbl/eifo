@@ -13,6 +13,7 @@ import {
   getChatConversation,
   listChatConversations,
   markChatNoticeSeen,
+  postChatFeedback,
 } from "../api.js";
 import { conversationLabel, isTurnLimit, noticeVisible, turnToItems } from "../chathistory.js";
 import { renderMessage, renderUserMessage } from "../chatrender.js";
@@ -489,6 +490,8 @@ export function createChatView({ mount, app, router }) {
           break;
         case "done":
           turn.done = true;
+          if (Number.isInteger(data?.turn_id)) turn.turnId = data.turn_id;
+          if (turn.node && turn.turnId !== undefined) paint(turn);
           break;
         case "error":
           turn.failure = { code: data?.code ?? "", resetAt: data?.reset_at };
@@ -499,11 +502,13 @@ export function createChatView({ mount, app, router }) {
     }
 
     function paint(turn) {
+      const turnId = turn.turnId;
       const node = renderMessage(turn.items, {
         language,
         t,
-        withFeedback: false,
+        withFeedback: turn.done && turnId !== undefined && !turn.failure,
         onRefine: refine,
+        onVote: (value) => postChatFeedback(turnId, value),
       });
       if (turn.node) turn.node.replaceWith(node);
       else thread.append(node);

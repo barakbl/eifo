@@ -90,6 +90,32 @@ export function getChatConfig({ lang, ...options } = {}) {
   return request(`/me/chat/config${query}`, options);
 }
 
+/** Rate one of your own answers: `value` is `"up"` or `"down"`. */
+export function postChatFeedback(turnId, value) {
+  return request(`/me/chat/turns/${encodeURIComponent(turnId)}/feedback`, {
+    method: "POST",
+    body: { value },
+  });
+}
+
+/** Chat in numbers for administrators: never text. */
+export function getAdminChatOverview(days = 14, options) {
+  return request(`/admin/chat/overview?days=${encodeURIComponent(days)}`, options);
+}
+
+/** Members with their chat quota override and today's use. */
+export function listAdminChatMembers(options) {
+  return request("/admin/chat/members", options);
+}
+
+/** Set a member's daily turns: a number, 0 to block, or null for the default. */
+export function setChatQuota(userId, quota) {
+  return request(`/admin/chat/members/${encodeURIComponent(userId)}/quota`, {
+    method: "PUT",
+    body: { quota },
+  });
+}
+
 /**
  * Open a chat turn: a POST whose answer is a stream of server-sent events.
  *

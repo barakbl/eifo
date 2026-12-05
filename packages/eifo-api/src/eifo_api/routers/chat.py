@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -47,6 +47,7 @@ from eifo_api.chat.store import (
     notice_seen,
     owned_conversation,
     replay,
+    set_feedback,
     turn_count,
     usage_for_day,
 )
@@ -54,6 +55,7 @@ from eifo_api.chat.turn import Event, TurnDeps, TurnInput, run_turn
 from eifo_api.chat.wording import normalise_lang, notice_text
 from eifo_api.converters import hydrate_titles, to_card
 from eifo_api.deps import CsrfDep, PrincipalDep
+from eifo_api.metrics import chat as chat_metrics
 from eifo_api.ratelimit import Draw, Rate
 from eifo_api.routers.catalog import _suggest_titles
 from eifo_api.toggles import is_on
@@ -396,6 +398,7 @@ def _prepare(
                     status_code=409, detail="You already have a turn running"
                 ) from None
             except Busy as busy:
+                chat_metrics.busy_rejected()
                 raise HTTPException(
                     status_code=429,
                     detail="Chat is busy",
@@ -537,6 +540,35 @@ async def post_refine(
     deps, inp, _ = _prepare(request, principal, body.conversation_id, message, lang, instant=True)
     call = ToolCallDone("refine", body.tool, args)
     return _stream(request, deps, run_instant(deps, inp, call, outcome="refine"))
+
+
+class FeedbackBody(BaseModel):
+    """A member's verdict on one answer."""
+
+    value: Literal["up", "down"]
+
+
+@router.post(
+    "/me/chat/turns/{turn_id}/feedback",
+    status_code=204,
+    summary="Rate an answer: up or down",
+    responses={
+        403: {"description": "Not a member, an API token, or no CSRF token"},
+        404: {"description": "No such turn"},
+    },
+)
+def post_feedback(
+    turn_id: int, body: FeedbackBody, request: Request, principal: PrincipalDep, _csrf: CsrfDep
+) -> Response:
+    """Store 👍 or 👎 on the member's own turn; a repeat replaces the earlier vote."""
+    app = request.app
+    with app.state.session_factory() as session:
+        gates.member_gate(session, app.state.settings, principal)
+        try:
+            set_feedback(session, principal.user.id, turn_id, body.value)
+        except ConversationNotFound:
+            raise HTTPException(status_code=404, detail="No such turn") from None
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 async def _frames(

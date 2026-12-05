@@ -32,6 +32,16 @@ def build_model(profile: Profile) -> ChatModel:
     return factory(profile)
 
 
+def build_model_for(profile: Profile, fallback: Profile | None = None) -> ChatModel:
+    """The model for ``profile``, backed by ``fallback`` (another vendor) when given."""
+    model = build_model(profile)
+    if fallback is None:
+        return model
+    from eifo_api.chat.models.fallback import FallbackModel
+
+    return FallbackModel(model, build_model(fallback))
+
+
 def _openai(profile: Profile) -> ChatModel:
     # Imported here so the API starts without the ``chat`` extra until a chat
     # profile is actually built.
@@ -47,3 +57,20 @@ def _openai(profile: Profile) -> ChatModel:
 
 
 register_adapter("openai", _openai)
+
+
+def _anthropic(profile: Profile) -> ChatModel:
+    try:
+        from eifo_api.chat.models.anthropic import AnthropicModel
+    except ModuleNotFoundError as exc:
+        if exc.name != "anthropic":
+            raise
+        raise RuntimeError(
+            "the anthropic chat adapter needs the SDK: install eifo-api[chat]"
+        ) from exc
+    from eifo_core.settings import get_settings
+
+    return AnthropicModel(profile, timeout_seconds=get_settings().chat.provider_timeout_seconds)
+
+
+register_adapter("anthropic", _anthropic)

@@ -3,6 +3,8 @@ the turn loop learns which model a member talks to."""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -32,6 +34,15 @@ class Profile:
     extra: dict[str, Any] = field(default_factory=dict)
     configured: bool = True
     api_key: str | None = field(default=None, repr=False)
+    #: Who receives the member's messages ("Anthropic"); empty for a local model.
+    provider: str = ""
+    #: Monthly spend cap in micro-dollars, or None for no cap.
+    monthly_budget_micro_usd: int | None = None
+
+    @property
+    def notice_key(self) -> str:
+        """Changes when the provider or model does, so the first-use notice shows again."""
+        return f"{self.provider or 'local'}:{self.model}"
 
 
 def resolve_key(name: str, environ: Mapping[str, str] | None = None) -> str | None:
@@ -56,6 +67,8 @@ def make_profile(
         extra=dict(config.extra),
         configured=secret is not None or not config.requires_key,
         api_key=secret,
+        provider=config.provider,
+        monthly_budget_micro_usd=config.monthly_budget_micro_usd,
     )
 
 
@@ -75,10 +88,40 @@ def startup_check(settings: Settings) -> None:
 
 
 def profile_for(member: object | None = None, settings: Settings | None = None) -> Profile:
-    """The profile this member's turns use. In v1: the active one, for everyone.
+    """The profile this member's turns use.
 
-    The turn loop calls only this. Per-member models change this function and
-    nothing else.
+    The turn loop calls only this. A member whose ``chat_tier`` maps (in
+    ``[chat.tiers]``) to a configured profile gets it; everyone else, and a
+    paid profile with no key, gets the active one.
     """
     settings = settings or get_settings()
-    return make_profile(settings.chat.active, settings.chat.profiles[settings.chat.active])
+    chat = settings.chat
+    tier = getattr(member, "chat_tier", None)
+    key = chat.tiers.get(tier) if isinstance(tier, str) else None
+    if key is not None:
+        paid = make_profile(key, chat.profiles[key])
+        if paid.configured:
+            return paid
+    return make_profile(chat.active, chat.profiles[chat.active])
+
+
+def fallback_for(profile: Profile, settings: Settings | None = None) -> Profile | None:
+    """The profile tried once if ``profile`` is unavailable, if one is set and has its key."""
+    chat = (settings or get_settings()).chat
+    key = chat.fallbacks.get(profile.key)
+    if key is None:
+        return None
+    other = make_profile(key, chat.profiles[key])
+    return other if other.configured else None
+
+
+def salted_user_hash(member_id: str, salt: str | None = None) -> str | None:
+    """An opaque id for the provider's abuse checks, or None when no salt is set.
+
+    HMAC-SHA256 with ``EIFO_CHAT__KEYS__USER_SALT``: stable per member, not
+    reversible, and unusable without the salt. Without a salt nothing is sent.
+    """
+    salt = resolve_key("user_salt") if salt is None else salt
+    if not salt:
+        return None
+    return hmac.new(salt.encode(), str(member_id).encode(), hashlib.sha256).hexdigest()

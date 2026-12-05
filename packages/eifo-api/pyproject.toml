@@ -27,7 +27,10 @@ dependencies = [
 
 [project.optional-dependencies]
 # The chat assistant's OpenAI-compatible adapter (llama-server, OpenAI, Groq, ...).
-chat = ["openai>=1.60,<3"]
+chat = [
+    "anthropic>=0.60,<2",
+    "openai>=1.60,<3",
+]
 
 [project.scripts]
 eifo-api = "eifo_api.__main__:main"

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from anthropic_fakes import anthropic_model_with
 from openai_fakes import model_with
 
 from eifo_api.chat import (
@@ -94,9 +95,83 @@ def _openai_model(turn: Turn) -> ChatModel:
     return model
 
 
+def _anthropic_events(turn: Turn) -> list[dict[str, Any]]:
+    """The wire recording of ``turn``: Messages API stream events."""
+    u = turn.usage
+    out: list[dict[str, Any]] = [
+        {
+            "type": "message_start",
+            "message": {
+                "id": "m",
+                "type": "message",
+                "role": "assistant",
+                "model": "m",
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {
+                    "input_tokens": u.input,
+                    "cache_read_input_tokens": u.cached_read,
+                    "cache_creation_input_tokens": u.cache_write,
+                    "output_tokens": 1,
+                },
+            },
+        }
+    ]
+    index = -1
+    for part in turn.parts:
+        if isinstance(part, TextDelta):
+            index += 1
+            out.append(
+                {
+                    "type": "content_block_start",
+                    "index": index,
+                    "content_block": {"type": "text", "text": ""},
+                }
+            )
+            out.append(
+                {
+                    "type": "content_block_delta",
+                    "index": index,
+                    "delta": {"type": "text_delta", "text": part.text},
+                }
+            )
+            out.append({"type": "content_block_stop", "index": index})
+        elif isinstance(part, ToolCallStart):
+            index += 1
+            block = {"type": "tool_use", "id": part.id, "name": part.name, "input": {}}
+            out.append({"type": "content_block_start", "index": index, "content_block": block})
+        elif isinstance(part, ToolCallArgsDelta):
+            out.append(
+                {
+                    "type": "content_block_delta",
+                    "index": index,
+                    "delta": {"type": "input_json_delta", "partial_json": part.delta},
+                }
+            )
+        elif isinstance(part, ToolCallDone):
+            out.append({"type": "content_block_stop", "index": index})
+    reason = {"done": "end_turn", "tools": "tool_use", "length": "max_tokens", "refused": "refusal"}
+    out.append(
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": reason[turn.stop], "stop_sequence": None},
+            "usage": {"output_tokens": u.output},
+        }
+    )
+    out.append({"type": "message_stop"})
+    return out
+
+
+def _anthropic_model(turn: Turn) -> ChatModel:
+    model, _ = anthropic_model_with([_anthropic_events(turn)])
+    return model
+
+
 HARNESSES = [
     Harness("fake", lambda turn: FakeChatModel([turn])),
     Harness("openai", _openai_model, reports_cache_write=False),
+    Harness("anthropic", _anthropic_model),
 ]
 
 REQUEST = ModelRequest(system="s", messages=(UserText("hi"),))

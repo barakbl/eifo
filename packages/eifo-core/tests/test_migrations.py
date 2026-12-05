@@ -655,3 +655,25 @@ class TestChatTables:
                     assert count == 0, table
         finally:
             engine.dispose()
+
+
+class TestMemberChatTier:
+    """0037 adds a nullable chat tier to members."""
+
+    def _columns(self, db_url: str) -> dict[str, bool]:
+        engine = create_engine(db_url)
+        try:
+            return {c["name"]: c["nullable"] for c in inspect(engine).get_columns("members")}
+        finally:
+            engine.dispose()
+
+    def test_round_trip(self, tmp_path: Path) -> None:
+        db_url = f"sqlite:///{tmp_path / 'tier.db'}"
+        upgrade(db_url)
+        assert self._columns(db_url)["chat_tier"] is True
+
+        downgrade(db_url, "0036_chat_tables")
+        assert "chat_tier" not in self._columns(db_url)
+
+        upgrade(db_url)
+        assert self._columns(db_url)["chat_tier"] is True

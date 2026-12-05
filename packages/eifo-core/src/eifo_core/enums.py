@@ -97,6 +97,17 @@ class MemberRole(StrEnum):
     ADMIN = "admin"
 
 
+class ChatTier(StrEnum):
+    """Which chat model a member gets; a member with no tier is ``FREE``.
+
+    Not a role: it says nothing about what the member may change, only which
+    model answers them. ``[chat.tiers]`` maps each tier to a profile.
+    """
+
+    FREE = "free"
+    PAID = "paid"
+
+
 class ItemStatus(StrEnum):
     """The name of one of a user's lists.
 

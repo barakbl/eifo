@@ -3979,6 +3979,16 @@ input {
   font: inherit;
   font-size: var(--text-sm);
   cursor: pointer;
+  max-width: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .chat__chip {
+    min-height: 44px;
+    padding: var(--space-2) var(--space-4);
+  }
 }
 
 .chat__chip:hover:not(:disabled),

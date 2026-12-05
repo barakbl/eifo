@@ -444,6 +444,8 @@ export function createChatView({ mount, app, router }) {
       return t(`chat.${kind}`);
     }
 
+    let locked = false;
+
     function lockOut(kind, extra) {
       showBanner(kind, describe(kind, extra));
       if (kind === "turnLimit") {
@@ -451,6 +453,7 @@ export function createChatView({ mount, app, router }) {
         sendButton.disabled = true;
         showBanner(kind, describe(kind), true);
       } else if (kind === "unavailable" || kind === "quota") {
+        locked = true;
         input.disabled = true;
         sendButton.disabled = true;
       }
@@ -597,8 +600,12 @@ export function createChatView({ mount, app, router }) {
      * it never waits for a model turn that is queued or running.
      */
     async function runInstant(label, open, trigger = null) {
+      const hadFocusedStarter = !empty.hidden;
       empty.hidden = true;
-      showBanner("", "");
+      // A quota or unavailable lock explains why typing is off: keep it.
+      if (!locked) showBanner("", "");
+      // The starter the keyboard was on just disappeared: hand focus to the composer.
+      if (hadFocusedStarter && !input.disabled) input.focus();
       const sent = renderUserMessage(label);
       thread.append(sent);
       reveal(sent);
@@ -619,7 +626,7 @@ export function createChatView({ mount, app, router }) {
       if (tornDown) return;
       if (trigger) trigger.disabled = false;
       // An instant path costs no quota: a failure here is only an error notice.
-      if (threw || turn.failure || !turn.done) showBanner("error", t("chat.error"));
+      if (!locked && (threw || turn.failure || !turn.done)) showBanner("error", t("chat.error"));
     }
 
     function startRecipe(starter, trigger) {

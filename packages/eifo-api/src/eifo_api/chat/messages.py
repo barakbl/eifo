@@ -34,7 +34,19 @@ class ToolResult:
     is_error: bool = False
 
 
-Message = UserText | AssistantText | ToolCall | ToolResult
+@dataclass(frozen=True, slots=True)
+class ThinkingPart:
+    """A reasoning block a hosted model emitted, kept opaque (signature included).
+
+    The turn loop stores it with the turn and hands it back in the history; only
+    the adapter that produced it looks inside. ``block`` is the vendor's own
+    block, passed back by type and never edited.
+    """
+
+    block: dict[str, Any]
+
+
+Message = UserText | AssistantText | ToolCall | ToolResult | ThinkingPart
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +75,7 @@ class ToolCallDone:
     args: dict[str, Any]
 
 
-Part = TextDelta | ToolCallStart | ToolCallArgsDelta | ToolCallDone
+Part = TextDelta | ToolCallStart | ToolCallArgsDelta | ToolCallDone | ThinkingPart
 
 StopReason = Literal["done", "tools", "length", "refused"]
 

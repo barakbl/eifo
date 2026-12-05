@@ -10,6 +10,8 @@ import pytest
 from pydantic import SecretStr, ValidationError
 
 from eifo_core.settings import (
+    ChatConfig,
+    ChatProfile,
     MissingSettingsError,
     Settings,
     SourceConfig,
@@ -261,3 +263,44 @@ class TestFetchConfig:
     def test_a_buffer_with_no_room_is_refused(self) -> None:
         with pytest.raises(ValidationError):
             Settings(_env_file=None, fetch={"buffer_size": 0})
+
+
+class TestChatTiersAndFallbacks:
+    def _profiles(self) -> dict[str, ChatProfile]:
+        return {
+            "local": ChatProfile(base_url="http://127.0.0.1:8080/v1"),
+            "claude": ChatProfile(adapter="anthropic", provider="Anthropic"),
+            "other": ChatProfile(base_url="https://api.example.com/v1"),
+        }
+
+    def test_valid(self) -> None:
+        chat = ChatConfig(
+            profiles=self._profiles(),
+            tiers={"paid": "claude"},
+            fallbacks={"claude": "other"},
+        )
+        assert chat.tiers["paid"] == "claude"
+
+    def test_default_has_no_tiers_or_fallbacks(self) -> None:
+        chat = ChatConfig()
+        assert chat.tiers == {} and chat.fallbacks == {}
+        assert chat.profiles["local"].monthly_budget_micro_usd is None
+
+    def test_a_tier_must_name_a_profile(self) -> None:
+        with pytest.raises(ValueError, match=r"chat\.tiers"):
+            ChatConfig(profiles=self._profiles(), tiers={"paid": "nope"})
+
+    def test_a_fallback_must_exist(self) -> None:
+        with pytest.raises(ValueError, match="does not exist"):
+            ChatConfig(profiles=self._profiles(), fallbacks={"claude": "nope"})
+
+    def test_a_fallback_must_be_another_vendor(self) -> None:
+        profiles = {**self._profiles(), "claude2": ChatProfile(adapter="anthropic")}
+        with pytest.raises(ValueError, match="another vendor"):
+            ChatConfig(profiles=profiles, fallbacks={"claude": "claude2"})
+        with pytest.raises(ValueError, match="another vendor"):
+            ChatConfig(profiles=profiles, fallbacks={"claude": "claude"})
+
+    def test_budget_cannot_be_negative(self) -> None:
+        with pytest.raises(ValueError):
+            ChatProfile(monthly_budget_micro_usd=-1)

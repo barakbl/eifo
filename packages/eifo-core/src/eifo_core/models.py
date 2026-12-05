@@ -743,6 +743,8 @@ class Member(TimestampMixin, Base):
     #: Who let them in, for a list that has to be answerable to somebody. Null
     #: for the rows the upgrade wrote for people who were already here.
     invited_by: Mapped[str | None] = mapped_column(String(320))
+    #: Which chat model tier they get (``ChatTier`` value). Null is the free tier.
+    chat_tier: Mapped[str | None] = mapped_column(String(16))
 
     def __repr__(self) -> str:
         return f"<Member {self.email!r} {self.role}>"

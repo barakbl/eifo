@@ -328,6 +328,12 @@ class ChatProfile(BaseModel):
     #: Passed through to the adapter untouched, e.g. ``chat_template_kwargs``.
     extra: dict[str, Any] = Field(default_factory=dict)
     capabilities: ChatCapabilities = Field(default_factory=ChatCapabilities)
+    #: Who receives the member's messages, for the first-use notice ("Anthropic").
+    #: Empty for a model that runs on our own machine.
+    provider: str = ""
+    #: A monthly spend cap in micro-dollars for this profile; unset means no cap.
+    #: The budget breaker reads it. Set a spend limit in the provider's console too.
+    monthly_budget_micro_usd: int | None = Field(default=None, ge=0)
 
 
 def _default_chat_profiles() -> dict[str, ChatProfile]:
@@ -342,11 +348,29 @@ class ChatConfig(BaseModel):
     #: (so also before the first byte).
     provider_timeout_seconds: float = Field(default=30.0, ge=1)
     profiles: dict[str, ChatProfile] = Field(default_factory=_default_chat_profiles)
+    #: Member tier (``free``, ``paid``) to the profile that tier uses. A tier not
+    #: listed, or whose profile has no key, gets ``active``.
+    tiers: dict[str, str] = Field(default_factory=dict)
+    #: Profile to the profile tried once if it is unavailable. Must be another vendor.
+    fallbacks: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _active_exists(self) -> ChatConfig:
         if self.active not in self.profiles:
             raise ValueError(f"chat.active {self.active!r} is not one of chat.profiles")
+        return self
+
+    @model_validator(mode="after")
+    def _tiers_and_fallbacks_exist(self) -> ChatConfig:
+        for tier, key in self.tiers.items():
+            if key not in self.profiles:
+                raise ValueError(f"chat.tiers.{tier} {key!r} is not one of chat.profiles")
+        for key, other in self.fallbacks.items():
+            if key not in self.profiles or other not in self.profiles:
+                raise ValueError(f"chat.fallbacks.{key} names a profile that does not exist")
+            a, b = self.profiles[key], self.profiles[other]
+            if key == other or (a.adapter, a.base_url) == (b.adapter, b.base_url):
+                raise ValueError(f"chat.fallbacks.{key} must be on another vendor")
         return self
 
 

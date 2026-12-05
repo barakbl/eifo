@@ -360,13 +360,34 @@ extra = {}
 advice = false
 max_steps = 2
 
-# A paid profile names its key and prices in micro-dollars per million tokens:
+# A paid profile names its key and prices in micro-dollars per million tokens.
+# Claude through the Anthropic adapter (needs the `chat` extra). `provider` is
+# named in the first-use notice. Do not hand it to members before its eval has
+# passed (ticket 8's runner), and set a spend limit in the provider's console too.
 #
-# [chat.profiles.paid]
-# adapter = "openai"
+# [chat.profiles.claude]
+# adapter = "anthropic"
+# model = "claude-sonnet-5-5"
+# provider = "Anthropic"
+# label = "Claude"
 # requires_key = true
-# key = "paid"            # the name in EIFO_CHAT__KEYS__PAID, never the secret
+# key = "anthropic"       # the name in EIFO_CHAT__KEYS__ANTHROPIC, never the secret
+# monthly_budget_micro_usd = 20000000   # $20 a month; the budget breaker stops at it
 # price = { input = 3000000, cached_read = 300000, cache_write = 3750000, output = 15000000 }
+# capabilities = { advice = true, max_steps = 4 }
+# # effort defaults to "low"; extra = { effort = "medium" } raises it
+#
+# Which tier gets which profile (members.chat_tier; none means free = `active`),
+# and the profile tried once when a profile's provider is down (another vendor):
+#
+# [chat.tiers]
+# paid = "claude"
+#
+# [chat.fallbacks]
+# claude = "other"        # a profile on a different adapter or base_url
+#
+# EIFO_CHAT__KEYS__USER_SALT salts the opaque id sent to a hosted provider; with
+# no salt no id is sent. The member's own id or email never leaves the server.
 #
 # Keys are read only from the environment (EIFO_CHAT__KEYS__<NAME>), never from
 # this file or the database. A profile whose key is missing is "not configured".

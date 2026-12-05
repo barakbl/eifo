@@ -490,6 +490,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "anthropic" },
     { name = "eifo-mcp" },
     { name = "httpx" },
     { name = "httpx2" },
@@ -511,6 +512,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "anthropic", specifier = ">=0.60,<2" },
     { name = "eifo-mcp", editable = "packages/eifo-mcp" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "httpx2", specifier = ">=2.9.1" },

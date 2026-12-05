@@ -1,0 +1,44 @@
+"""The chat assistant's model layer."""
+
+from eifo_api.chat.cost import cost_micro_usd
+from eifo_api.chat.messages import (
+    AssistantText,
+    Message,
+    Part,
+    StopReason,
+    TextDelta,
+    ToolCall,
+    ToolCallArgsDelta,
+    ToolCallDone,
+    ToolCallStart,
+    ToolResult,
+    Usage,
+    UserText,
+)
+from eifo_api.chat.models.base import ChatModel, Finish, ModelRequest, ModelStream, ToolSpec
+from eifo_api.chat.profiles import ChatConfigError, Profile, profile_for, startup_check
+
+__all__ = [
+    "AssistantText",
+    "ChatConfigError",
+    "ChatModel",
+    "Finish",
+    "Message",
+    "ModelRequest",
+    "ModelStream",
+    "Part",
+    "Profile",
+    "StopReason",
+    "TextDelta",
+    "ToolCall",
+    "ToolCallArgsDelta",
+    "ToolCallDone",
+    "ToolCallStart",
+    "ToolResult",
+    "ToolSpec",
+    "Usage",
+    "UserText",
+    "cost_micro_usd",
+    "profile_for",
+    "startup_check",
+]

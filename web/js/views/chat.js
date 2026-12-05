@@ -167,6 +167,12 @@ export function createChatView({ mount, app, router }) {
       onClick: () => toggleHistory(),
     });
 
+    const scrim = el("div", {
+      class: "chat__scrim",
+      "aria-hidden": "true",
+      onClick: () => toggleHistory(false),
+    });
+
     const main = el("div", { class: "chat__main" }, [
       el("div", { class: "chat__top" }, [
         el("h2", { class: "chat__title", text: t("chat.title") }),
@@ -178,20 +184,45 @@ export function createChatView({ mount, app, router }) {
       el("div", { class: "chat__live" }, [queueLine, statusLine, hint]),
       composer,
     ]);
-    const page = el("section", { class: "chat shell chat--withhistory" }, [sidebar, main]);
+    const page = el("section", { class: "chat shell chat--withhistory" }, [sidebar, scrim, main]);
     replace(mount, page);
 
+    const mobileSheet = () => globalThis.matchMedia?.("(max-width: 48rem)")?.matches === true;
+    const onKeydown = (event) => {
+      if (event.key === "Escape" && page.classList.contains("chat--historyopen")) {
+        toggleHistory(false);
+      }
+    };
+    document.addEventListener("keydown", onKeydown);
+
     function toggleHistory(force) {
-      const open = force ?? !page.classList.contains("chat--historyopen");
+      const wasOpen = page.classList.contains("chat--historyopen");
+      const open = force ?? !wasOpen;
       page.classList.toggle("chat--historyopen", open);
       historyToggle.setAttribute("aria-expanded", String(open));
+      // On a phone the sheet is modal: the thread behind it must not be reachable.
+      const modal = open && mobileSheet();
+      main.inert = modal;
+      if (modal && !wasOpen) closeHistory.focus();
+      else if (!open && wasOpen && mobileSheet()) historyToggle.focus();
     }
 
     /** An in-page "are you sure", never `confirm()`. */
-    function askConfirm(question, onYes) {
-      const dismiss = () => replace(historyConfirm, null);
+    function askConfirm(question, onYes, slot = historyConfirm, trigger = deleteAllButton) {
+      const dismiss = (refocus = true) => {
+        replace(historyConfirm, null);
+        for (const node of historyList.querySelectorAll(".chat__confirmslot")) replace(node, null);
+        if (refocus) trigger.focus();
+      };
+      dismiss(false);
+      const no = el("button", {
+        class: "button chat__confirmno",
+        type: "button",
+        text: t("chat.confirmNo"),
+        onClick: () => dismiss(),
+      });
       replace(
-        historyConfirm,
+        slot,
         el("div", { class: "chat__confirm", role: "alertdialog", "aria-label": question }, [
           el("p", { text: question }),
           el("button", {
@@ -199,18 +230,15 @@ export function createChatView({ mount, app, router }) {
             type: "button",
             text: t("chat.confirmYes"),
             onClick: async () => {
-              dismiss();
+              dismiss(false);
               await onYes();
             },
           }),
-          el("button", {
-            class: "button chat__confirmno",
-            type: "button",
-            text: t("chat.confirmNo"),
-            onClick: dismiss,
-          }),
+          no,
         ]),
       );
+      no.focus();
+      slot.scrollIntoView?.({ block: "nearest" });
     }
 
     function newConversation() {
@@ -231,6 +259,21 @@ export function createChatView({ mount, app, router }) {
         rows = await listChatConversations();
       } catch (error) {
         if (error?.name === "AbortError" || tornDown) return;
+        // A failed load is not an empty history: say so, and keep deletion reachable.
+        deleteAllButton.hidden = false;
+        replace(
+          historyList,
+          el("li", { class: "chat__historyerror", role: "alert" }, [
+            el("span", { text: t("chat.historyFailed") }),
+            el("button", {
+              class: "button chat__historyretry",
+              type: "button",
+              text: t("chat.retry"),
+              onClick: () => refreshHistory(),
+            }),
+          ]),
+        );
+        return;
       }
       if (tornDown) return;
       deleteAllButton.hidden = rows.length === 0;
@@ -240,8 +283,18 @@ export function createChatView({ mount, app, router }) {
       }
       replace(
         historyList,
-        rows.map((row) =>
-          el(
+        rows.map((row) => {
+          const label = conversationLabel(row, t("chat.untitled"));
+          const slot = el("div", { class: "chat__confirmslot" });
+          const del = el("button", {
+            class: "chat__historydelete",
+            type: "button",
+            text: t("chat.delete"),
+            "aria-label": t("chat.deleteNamed", { title: label }),
+            onClick: () =>
+              askConfirm(t("chat.confirmDeleteNamed", { title: label }), () => deleteOne(row.id), slot, del),
+          });
+          return el(
             "li",
             {
               class: "chat__historyitem",
@@ -251,19 +304,16 @@ export function createChatView({ mount, app, router }) {
               el("button", {
                 class: "chat__historyopen",
                 type: "button",
-                text: conversationLabel(row, t("chat.untitled")),
+                text: label,
+                title: label,
                 "aria-current": row.id === conversationId ? "true" : null,
                 onClick: () => openConversation(row.id),
               }),
-              el("button", {
-                class: "chat__historydelete",
-                type: "button",
-                text: t("chat.delete"),
-                onClick: () => askConfirm(t("chat.confirmDelete"), () => deleteOne(row.id)),
-              }),
+              del,
+              slot,
             ],
-          ),
-        ),
+          );
+        }),
       );
     }
 
@@ -563,6 +613,7 @@ export function createChatView({ mount, app, router }) {
       controller?.abort();
       clearInterval(timer);
       document.removeEventListener("keydown", onEscape);
+      document.removeEventListener("keydown", onKeydown);
     };
   };
 }

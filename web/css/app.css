@@ -4007,10 +4007,19 @@ input {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface-raised);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chat__notice p {
+  margin: 0;
 }
 
 .chat__notice--error,
-.chat__notice--unavailable {
+.chat__notice--unavailable,
+.chat__notice--turnLimit {
   border-color: var(--danger);
 }
 
@@ -4067,6 +4076,10 @@ input {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  position: sticky;
+  inset-block-start: var(--space-4);
+  max-block-size: calc(100vh - 2rem);
+  overflow-y: auto;
   padding: var(--space-3);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
@@ -4107,7 +4120,10 @@ input {
   text-align: start;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-block-size: var(--tap);
+  padding-inline: var(--space-2);
   border: 0;
+  border-radius: var(--radius);
   background: none;
   color: var(--fg);
   font: inherit;
@@ -4115,11 +4131,70 @@ input {
 }
 
 .chat__historydelete {
+  min-block-size: var(--tap);
+  min-inline-size: var(--tap);
+  padding-inline: var(--space-2);
   border: 0;
+  border-radius: var(--radius);
   background: none;
   color: var(--fg-muted);
   font: inherit;
   cursor: pointer;
+}
+
+.chat__historyopen:hover,
+.chat__historydelete:hover {
+  background: var(--surface-raised);
+}
+
+.chat__historyopen:focus-visible,
+.chat__historydelete:focus-visible,
+.chat__historytoggle:focus-visible,
+.chat__historyclose:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.chat__historyopen[aria-current="true"] {
+  background: var(--surface-raised);
+  font-weight: 600;
+}
+
+.chat__historyitem {
+  flex-wrap: wrap;
+}
+
+.chat__confirmslot {
+  flex-basis: 100%;
+}
+
+.chat__historyempty,
+.chat__historyerror {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.chat__historyerror {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chat__scrim {
+  display: none;
+}
+
+.chat__historylist {
+  overflow-y: auto;
+}
+
+.chat__historytoggle,
+.chat__historyclose,
+.chat__confirm .button,
+.chat__historyretry {
+  min-block-size: var(--tap);
+  min-inline-size: var(--tap);
 }
 
 .chat__confirm,
@@ -4167,10 +4242,27 @@ input {
     border-end-end-radius: 0;
     transform: translateY(100%);
     visibility: hidden;
+    transition:
+      transform 200ms ease,
+      visibility 200ms;
   }
 
   .chat--historyopen .chat__history {
     transform: none;
     visibility: visible;
+  }
+
+  .chat--historyopen .chat__scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    background: rgb(0 0 0 / 0.5);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chat__history {
+      transition: none;
+    }
   }
 }

@@ -158,6 +158,8 @@ describe("chat states and tabs", () => {
     assert.equal(classifyError({ code: "busy" }), "busy");
     assert.equal(classifyError({ status: 503 }), "unavailable");
     assert.equal(classifyError({ code: "boom" }), "error");
+    assert.equal(classifyError({ status: 409 }), "turnLimit");
+    assert.equal(classifyError({ code: "turn_limit" }), "turnLimit");
   });
 
   it("picks the first state from the config", () => {

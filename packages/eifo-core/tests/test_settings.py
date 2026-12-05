@@ -314,3 +314,9 @@ def test_chat_limits_default_to_the_agreed_numbers() -> None:
     assert (chat.max_message_chars, chat.max_conversation_turns, chat.decline_lock) == (500, 30, 3)
     assert (chat.local_concurrency, chat.queue_size, chat.queue_wait_seconds) == (1, 5, 120.0)
     assert chat.monthly_budget_micro_usd == 0
+
+
+def test_chat_profile_notice_text_defaults_to_empty() -> None:
+    profile = ChatProfile()
+    assert profile.notice_en == ""
+    assert profile.notice_he == ""

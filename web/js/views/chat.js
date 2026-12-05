@@ -5,7 +5,16 @@
  * the member stop it. Behind the `eifo-193-chat` toggle.
  */
 
-import { ApiError, getChatConfig } from "../api.js";
+import {
+  ApiError,
+  deleteAllChatConversations,
+  deleteChatConversation,
+  getChatConfig,
+  getChatConversation,
+  listChatConversations,
+  markChatNoticeSeen,
+} from "../api.js";
+import { conversationLabel, isTurnLimit, noticeVisible, turnToItems } from "../chathistory.js";
 import { renderMessage, renderUserMessage } from "../chatrender.js";
 import { streamTurn } from "../chatstream.js";
 import { hasFeature } from "../features.js";
@@ -20,6 +29,7 @@ export const ELAPSED_HINT_SECONDS = 5;
  * owned by the slow-mode ticket, so this matches leniently.
  */
 export function classifyError({ code = "", status = 0 } = {}) {
+  if (isTurnLimit({ code, status })) return "turnLimit";
   const c = String(code).toLowerCase();
   if (status === 429 || c.includes("quota") || c.includes("limit")) return "quota";
   if (c.includes("busy") || c.includes("queue_full")) return "busy";
@@ -66,6 +76,7 @@ export function createChatView({ mount, app, router }) {
     let running = false;
     let startedAt = 0;
     let tornDown = false;
+    let refreshHistoryAfterTurn = false;
 
     const thread = el("div", { class: "chat__thread" });
     const banner = el("div", { class: "chat__banner" });
@@ -112,21 +123,243 @@ export function createChatView({ mount, app, router }) {
     });
     const composer = el("form", { class: "chat__composer" }, [input, sendButton, stopButton]);
 
-    const page = el("section", { class: "chat shell" }, [
-      el("h2", { class: "chat__title", text: t("chat.title") }),
+    const noticeSlot = el("div", { class: "chat__noticeslot" });
+    const historyList = el("ul", { class: "chat__historylist" });
+    const historyConfirm = el("div", { class: "chat__confirmslot" });
+    const newButton = el("button", {
+      class: "button chat__new",
+      type: "button",
+      text: t("chat.newConversation"),
+      onClick: () => newConversation(),
+    });
+    const deleteAllButton = el("button", {
+      class: "button chat__deleteall",
+      type: "button",
+      text: t("chat.deleteAll"),
+      onClick: () => askConfirm(t("chat.confirmDeleteAll"), deleteAll),
+    });
+    const closeHistory = el("button", {
+      class: "button chat__historyclose",
+      type: "button",
+      text: t("chat.historyClose"),
+      onClick: () => toggleHistory(false),
+    });
+    const sidebar = el(
+      "aside",
+      { class: "chat__history", id: "chat-history", "aria-label": t("chat.history") },
+      [
+        el("div", { class: "chat__historyhead" }, [
+          el("h3", { class: "chat__historytitle", text: t("chat.history") }),
+          closeHistory,
+        ]),
+        newButton,
+        historyList,
+        historyConfirm,
+        deleteAllButton,
+      ],
+    );
+    const historyToggle = el("button", {
+      class: "button chat__historytoggle",
+      type: "button",
+      text: t("chat.historyOpen"),
+      "aria-controls": "chat-history",
+      "aria-expanded": "false",
+      onClick: () => toggleHistory(),
+    });
+
+    const main = el("div", { class: "chat__main" }, [
+      el("div", { class: "chat__top" }, [
+        el("h2", { class: "chat__title", text: t("chat.title") }),
+        historyToggle,
+      ]),
+      noticeSlot,
       banner,
       el("div", { class: "chat__scroll" }, [empty, thread]),
       el("div", { class: "chat__live" }, [queueLine, statusLine, hint]),
       composer,
     ]);
+    const page = el("section", { class: "chat shell chat--withhistory" }, [sidebar, main]);
     replace(mount, page);
 
-    function showBanner(kind, text) {
+    function toggleHistory(force) {
+      const open = force ?? !page.classList.contains("chat--historyopen");
+      page.classList.toggle("chat--historyopen", open);
+      historyToggle.setAttribute("aria-expanded", String(open));
+    }
+
+    /** An in-page "are you sure", never `confirm()`. */
+    function askConfirm(question, onYes) {
+      const dismiss = () => replace(historyConfirm, null);
+      replace(
+        historyConfirm,
+        el("div", { class: "chat__confirm", role: "alertdialog", "aria-label": question }, [
+          el("p", { text: question }),
+          el("button", {
+            class: "button chat__confirmyes",
+            type: "button",
+            text: t("chat.confirmYes"),
+            onClick: async () => {
+              dismiss();
+              await onYes();
+            },
+          }),
+          el("button", {
+            class: "button chat__confirmno",
+            type: "button",
+            text: t("chat.confirmNo"),
+            onClick: dismiss,
+          }),
+        ]),
+      );
+    }
+
+    function newConversation() {
+      if (running) return;
+      conversationId = null;
+      replace(thread);
+      empty.hidden = false;
+      showBanner("", "");
+      input.disabled = false;
+      sendButton.disabled = false;
+      toggleHistory(false);
+      input.focus();
+    }
+
+    async function refreshHistory() {
+      let rows = [];
+      try {
+        rows = await listChatConversations();
+      } catch (error) {
+        if (error?.name === "AbortError" || tornDown) return;
+      }
+      if (tornDown) return;
+      deleteAllButton.hidden = rows.length === 0;
+      if (!rows.length) {
+        replace(historyList, el("li", { class: "chat__historyempty", text: t("chat.historyEmpty") }));
+        return;
+      }
+      replace(
+        historyList,
+        rows.map((row) =>
+          el(
+            "li",
+            {
+              class: "chat__historyitem",
+              dataset: { id: String(row.id) },
+            },
+            [
+              el("button", {
+                class: "chat__historyopen",
+                type: "button",
+                text: conversationLabel(row, t("chat.untitled")),
+                "aria-current": row.id === conversationId ? "true" : null,
+                onClick: () => openConversation(row.id),
+              }),
+              el("button", {
+                class: "chat__historydelete",
+                type: "button",
+                text: t("chat.delete"),
+                onClick: () => askConfirm(t("chat.confirmDelete"), () => deleteOne(row.id)),
+              }),
+            ],
+          ),
+        ),
+      );
+    }
+
+    async function openConversation(id) {
+      if (running) return;
+      let detail;
+      try {
+        detail = await getChatConversation(id);
+      } catch (error) {
+        if (error?.name === "AbortError" || tornDown) return;
+        showBanner("error", t("chat.error"));
+        return;
+      }
+      if (tornDown) return;
+      conversationId = detail.id;
+      replace(thread);
+      empty.hidden = true;
+      showBanner("", "");
+      for (const turn of detail.turns ?? []) {
+        thread.append(renderUserMessage(turn.message));
+        const items = turnToItems(turn);
+        if (items.length) thread.append(renderMessage(items, { language, t, withFeedback: false }));
+      }
+      if (detail.locked) lockOut("turnLimit");
+      else {
+        input.disabled = false;
+        sendButton.disabled = false;
+      }
+      toggleHistory(false);
+    }
+
+    async function deleteOne(id) {
+      try {
+        await deleteChatConversation(id);
+      } catch (error) {
+        if (!tornDown) showBanner("error", t("chat.error"));
+        return;
+      }
+      if (id === conversationId) newConversation();
+      await refreshHistory();
+    }
+
+    async function deleteAll() {
+      try {
+        await deleteAllChatConversations();
+      } catch (error) {
+        if (!tornDown) showBanner("error", t("chat.error"));
+        return;
+      }
+      newConversation();
+      await refreshHistory();
+    }
+
+    function showNotice(notice) {
+      const dismiss = el("button", {
+        class: "button chat__noticeok",
+        type: "button",
+        text: t("chat.noticeOk"),
+        onClick: async () => {
+          // Hide at once; if recording fails the notice simply shows again next time.
+          replace(noticeSlot, null);
+          try {
+            await markChatNoticeSeen();
+          } catch {
+            // Not seen on the server: it will be offered again on the next visit.
+          }
+        },
+      });
+      replace(
+        noticeSlot,
+        el("div", { class: "chat__firstuse", role: "region", "aria-label": t("chat.noticeTitle") }, [
+          el("h3", { text: t("chat.noticeTitle") }),
+          el("p", { text: notice.text }),
+          dismiss,
+        ]),
+      );
+    }
+
+    function showBanner(kind, text, withNew = false) {
       // A stop is the member's own doing: announce it calmly, not as an alert.
       const role = kind === "stopped" || kind === "busy" ? "status" : "alert";
       replace(
         banner,
-        text ? el("p", { class: `chat__notice chat__notice--${kind}`, role, text }) : null,
+        text
+          ? el("div", { class: `chat__notice chat__notice--${kind}`, role }, [
+              el("p", { text }),
+              withNew
+                ? el("button", {
+                    class: "button chat__newfromlimit",
+                    type: "button",
+                    text: t("chat.newConversation"),
+                    onClick: () => newConversation(),
+                  })
+                : null,
+            ])
+          : null,
       );
     }
 
@@ -155,7 +388,11 @@ export function createChatView({ mount, app, router }) {
 
     function lockOut(kind, extra) {
       showBanner(kind, describe(kind, extra));
-      if (kind === "unavailable" || kind === "quota") {
+      if (kind === "turnLimit") {
+        input.disabled = true;
+        sendButton.disabled = true;
+        showBanner(kind, describe(kind), true);
+      } else if (kind === "unavailable" || kind === "quota") {
         input.disabled = true;
         sendButton.disabled = true;
       }
@@ -165,6 +402,7 @@ export function createChatView({ mount, app, router }) {
       switch (event) {
         case "turn":
           if (Number.isInteger(data?.conversation_id)) conversationId = data.conversation_id;
+          refreshHistoryAfterTurn = true;
           break;
         case "queue":
           if (Number.isInteger(data?.position) && data.position > 0) {
@@ -272,7 +510,11 @@ export function createChatView({ mount, app, router }) {
         lockOut("error");
       }
       controller = null;
-      const keepLocked = banner.querySelector(".chat__notice--quota, .chat__notice--unavailable");
+      if (refreshHistoryAfterTurn) {
+        refreshHistoryAfterTurn = false;
+        refreshHistory();
+      }
+      const keepLocked = banner.querySelector(".chat__notice--quota, .chat__notice--unavailable, .chat__notice--turnLimit");
       setRunning(false);
       // Give the member their words back so a retry is one keypress.
       if (failed && !input.value) input.value = message;
@@ -305,8 +547,10 @@ export function createChatView({ mount, app, router }) {
 
     // The config decides the first state; a failure to read it is an error,
     // not "unavailable" - the member can still try a message.
+    refreshHistory();
     try {
-      const config = await getChatConfig();
+      const config = await getChatConfig({ lang: language });
+      if (noticeVisible(config)) showNotice(config.notice);
       const state = configState(config);
       if (state !== "ready") lockOut(state, { resetAt: config?.resets_at ?? config?.reset_at });
     } catch (error) {

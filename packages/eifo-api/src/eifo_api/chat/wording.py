@@ -67,6 +67,46 @@ NOTICES: dict[Lang, dict[str, str]] = {
 }
 
 
+#: The first-use notice when the profile brings none. ``{provider}`` is filled in.
+_NOTICE_LOCAL: dict[Lang, str] = {
+    "en": (
+        "Your messages are handled by a model that runs on Eifo's own server and are not "
+        "sent to any outside company. Conversations are kept for 30 days, only for you, "
+        "and you can delete them at any time."
+    ),
+    "he": (
+        "ההודעות שלכם מטופלות במודל שרץ על השרת של איפה ולא נשלחות לאף חברה חיצונית. "
+        "שיחות נשמרות 30 יום, רק בשבילכם, ואפשר למחוק אותן בכל עת."
+    ),
+}
+_NOTICE_PROVIDER: dict[Lang, str] = {
+    "en": (
+        "Your messages are sent to {provider}, which runs the model that answers. "
+        "Conversations are kept on Eifo for 30 days, only for you, "
+        "and you can delete them at any time."
+    ),
+    "he": (
+        "ההודעות שלכם נשלחות אל {provider}, שמפעילה את המודל שעונה. "
+        "שיחות נשמרות באיפה 30 יום, רק בשבילכם, ואפשר למחוק אותן בכל עת."
+    ),
+}
+
+
+def notice_text(profile: Any, lang: Lang) -> str:
+    """The first-use notice for ``profile`` in ``lang``.
+
+    The profile's own text wins; otherwise a default that says where messages go:
+    nowhere outside Eifo's server for a local model, or to ``profile.provider``.
+    """
+    own = getattr(profile, "notice_he" if lang == "he" else "notice_en", "")
+    if isinstance(own, str) and own.strip():
+        return own.strip()
+    provider = getattr(profile, "provider", "")
+    if isinstance(provider, str) and provider.strip():
+        return _NOTICE_PROVIDER[lang].format(provider=provider.strip())
+    return _NOTICE_LOCAL[lang]
+
+
 def status_label(tool: str, lang: Lang) -> str:
     return STATUS_LABELS[lang].get(tool, STATUS_LABELS[lang]["search_titles"])
 

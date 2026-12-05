@@ -226,6 +226,22 @@ concurrency = 4
 # which is what keeps a large catalog from becoming a large list in memory.
 buffer_size = 2000
 
+# Local model runtime (the `llm` compose service; see docs/ops-llm.md). Docker
+# compose cannot read this file, so the same keys can be set as EIFO_LLM__MODEL_URL,
+# EIFO_LLM__MODEL_FILE, EIFO_LLM__MODEL_SHA256 and EIFO_LLM__MODEL_NAME in .env.
+[llm]
+model_url = "https://huggingface.co/bartowski/THUDM_GLM-4-9B-0414-GGUF/resolve/main/THUDM_GLM-4-9B-0414-Q4_K_M.gguf"
+model_file = "THUDM_GLM-4-9B-0414-Q4_K_M.gguf"
+# Required: the download is refused while this is empty. From the model's Hugging Face file page.
+model_sha256 = ""
+model_name = "glm-4-9b-0414"
+base_url = "http://llm:8080/v1"
+
+# Chat's `local` profile (the profile mechanism arrives in ticket 2; not live yet):
+# [chat.profiles.local]
+# base_url = "http://llm:8080/v1"
+# model = "glm-4-9b-0414"
+
 # How often ratings are refreshed, and which providers are switched on.
 [tmdb]
 # Requests per second to the TMDB API and its image CDN. TMDB is an API built

@@ -251,6 +251,30 @@ class TmdbConfig(BaseModel):
     rate_limit_rps: float = 20.0
 
 
+class LlmConfig(BaseModel):
+    """The local model runtime: llama.cpp's ``llama-server`` in the ``llm`` service.
+
+    docker-compose.yml cannot read TOML, so it carries the same defaults as
+    ``EIFO_LLM__*`` variables; a test keeps the two in step. Set the variables
+    (or this section) to change the model; see docs/ops-llm.md.
+    """
+
+    #: Where the GGUF is downloaded from on first start.
+    model_url: str = (
+        "https://huggingface.co/bartowski/THUDM_GLM-4-9B-0414-GGUF/resolve/main/"
+        "THUDM_GLM-4-9B-0414-Q4_K_M.gguf"
+    )
+    #: File name inside the ``llm-models`` volume.
+    model_file: str = "THUDM_GLM-4-9B-0414-Q4_K_M.gguf"
+    #: Hex sha256 of the file. Empty means the download is refused: the model
+    #: is never used unverified. Take it from the Hugging Face file page.
+    model_sha256: str = ""
+    #: Name the server answers to in the ``model`` field of a request.
+    model_name: str = "glm-4-9b-0414"
+    #: The server's OpenAI-compatible endpoint, reachable from ``api`` only.
+    base_url: str = "http://llm:8080/v1"
+
+
 class ScheduleConfig(BaseModel):
     """Daemon schedule; ignored when the phases are driven by system cron."""
 
@@ -452,6 +476,7 @@ class Settings(BaseSettings):
     scores: ScoresConfig = Field(default_factory=ScoresConfig)
     fetch: FetchConfig = Field(default_factory=FetchConfig)
     tmdb: TmdbConfig = Field(default_factory=TmdbConfig)
+    llm: LlmConfig = Field(default_factory=LlmConfig)
     enrich: EnrichConfig = Field(default_factory=EnrichConfig)
     seret: SeretConfig = Field(default_factory=SeretConfig)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)

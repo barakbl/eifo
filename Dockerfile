@@ -31,6 +31,8 @@ WORKDIR /app
 
 COPY --from=builder --chown=eifo:eifo /app/.venv /app/.venv
 COPY --chown=eifo:eifo web/ web/
+# Ops scripts, e.g. `docker compose exec api python /app/scripts/llm-check.py`.
+COPY --chown=eifo:eifo scripts/ scripts/
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

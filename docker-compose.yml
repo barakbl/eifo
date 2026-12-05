@@ -85,6 +85,9 @@ services:
   llm-init:
     image: curlimages/curl:8.11.1
     restart: "no"
+    # The image's default user (curl_user) cannot write to a fresh, root-owned
+    # named volume. Root is scoped to this one-shot service; `llm` mounts :ro.
+    user: "0"
     entrypoint: ["sh", "/fetch.sh"]
     volumes:
       - llm-models:/models

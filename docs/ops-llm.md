@@ -41,7 +41,22 @@ because compose cannot read TOML, `EIFO_LLM__MODEL_URL`, `EIFO_LLM__MODEL_FILE`,
 `docker-compose.yml` and `LlmConfig` are kept equal by a test.
 
 > The sha256 default is empty in this change: it must be copied from the model's
-> Hugging Face file page (the LFS "SHA256" of the file) before first start.
+> Hugging Face file page (the LFS "SHA256" of the file) before first start. The
+> model URL (bartowski `THUDM_GLM-4-9B-0414-GGUF`) was not checked against the
+> live repo either; confirm it resolves.
+
+### Image tag and flags (owner to verify)
+
+The image defaults to the floating `ghcr.io/ggml-org/llama.cpp:server`. Before
+the first deploy, pick a `b####` build tag, set `EIFO_LLM_IMAGE` to it in `.env`,
+and run `docker compose run --rm --entrypoint /app/llama-server llm --help` to
+confirm `--reasoning-budget` and `--cache-reuse` exist. If `--reasoning-budget`
+is missing, replace it with `--chat-template-kwargs '{"enable_thinking":false}'`
+(GLM-4-0414 is not a thinking model, so this is belt and braces). A rejected
+flag makes the container crash-loop under `restart: unless-stopped`.
+
+`llm-init` runs as root (`user: "0"`) because a fresh named volume is root-owned
+and the curl image's default user cannot write to it; `llm` mounts it read-only.
 
 ## Changing the model
 

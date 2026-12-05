@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -11,7 +13,8 @@ from fastapi import Depends, FastAPI
 
 from eifo_api import __version__
 from eifo_api.caching import CatalogCacheMiddleware
-from eifo_api.chat.profiles import startup_check
+from eifo_api.chat.profiles import profile_for, startup_check
+from eifo_api.chat.runtime import get_runtime
 from eifo_api.chat.store import purge_expired
 from eifo_api.deps import require_membership
 from eifo_api.errors import install_error_handlers
@@ -25,6 +28,7 @@ from eifo_api.routers import (
     admin,
     auth,
     catalog,
+    chat,
     connect,
     enriching,
     ingest,
@@ -63,6 +67,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     engine = app.state.engine
     settings = app.state.settings
+    warm: asyncio.Task[None] | None = None
     try:
         # Inside the try: a failed readiness check must still release the pool.
         if settings.auto_migrate:
@@ -80,6 +85,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                     )
         logger.info("eifo-api %s ready", __version__)
         _purge_old_chats(app)
+        warm = _start_chat_warm_up(app)
         _say_where_sign_in_goes(settings)
         # The connector's sessions live as long as the app does.
         sessions = app.state.mcp_sessions
@@ -89,9 +95,30 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         else:
             yield
     finally:
+        if warm is not None:
+            warm.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await warm
         engine.dispose()
         if app.state.tmdb is not None:
             app.state.tmdb.close()
+
+
+def _start_chat_warm_up(app: FastAPI) -> asyncio.Task[None] | None:
+    """Start priming the local model with the fixed prefix, without delaying startup.
+
+    The task retries until the runtime is healthy, so no member pays the cold
+    read of the prefix. Only for a profile with a ``base_url``: with none there
+    is no local runtime to wait for. A failure here is logged, never fatal.
+    """
+    try:
+        profile = profile_for(None, app.state.settings)
+        if not profile.base_url:
+            return None
+        return asyncio.create_task(get_runtime(app).warm_up(profile), name="chat-warm-up")
+    except Exception:
+        logger.exception("starting the chat warm-up failed")
+        return None
 
 
 def _purge_old_chats(app: FastAPI) -> None:
@@ -174,6 +201,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(stats.router, prefix=API_PREFIX, dependencies=gated)
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(me.router, prefix=API_PREFIX)
+    app.include_router(chat.router, prefix=API_PREFIX)
     app.include_router(additions.router, prefix=API_PREFIX)
     app.include_router(connect.router, prefix=API_PREFIX)
     app.include_router(admin.router, prefix=API_PREFIX)

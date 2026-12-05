@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 from mcp_types import CallToolResult
 
+from eifo_api.chat.models.base import ToolSpec
 from eifo_api.chat.prompt import CHAT_TOOLS, MAX_CHAT_RESULTS, build_tool_specs, render_prefix
 from eifo_api.remote_mcp import InProcessTransport
 from eifo_mcp.client import EifoClient
@@ -107,12 +108,22 @@ class ChatTools:
         )
         self._server: MCPServer = build_server(self._client)
         self._prefix: str | None = None
+        self._specs: tuple[ToolSpec, ...] = ()
 
     async def prefix(self) -> str:
         """The fixed system prefix: the rules, then the six tools."""
         if self._prefix is None:
-            self._prefix = render_prefix(build_tool_specs(await self._server.list_tools()))
+            specs = build_tool_specs(await self._server.list_tools())
+            self._specs = tuple(
+                ToolSpec(spec["name"], spec["description"], spec["parameters"]) for spec in specs
+            )
+            self._prefix = render_prefix(specs)
         return self._prefix
+
+    async def specs(self) -> tuple[ToolSpec, ...]:
+        """The tools as the model API wants them, in the prefix's order."""
+        await self.prefix()
+        return self._specs
 
     async def call(self, token: str, name: str, arguments: dict[str, Any]) -> ToolResult:
         """Run one tool as the holder of ``token``.

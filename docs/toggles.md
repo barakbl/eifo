@@ -1,8 +1,7 @@
 # Feature toggles
 
 Eifo hosts mifal's feature-toggle contract, so a feature can be switched **Off**,
-**Testers** or **On** from mifal's Toggles page without a deploy. Setup only: no
-Eifo feature sits behind a toggle yet.
+**Testers** or **On** from mifal's Toggles page without a deploy.
 
 ## States
 
@@ -75,6 +74,12 @@ def thing(request: Request) -> ...:
 answers `{"features": ["name", ...]}`: the toggles on for the caller, by the same
 address rules. `web/js/features.js` loads it once at startup (`loadFeatures()`)
 and answers `hasFeature(name)`; a failed request means no features.
+
+## Toggles in use
+
+| Name | Gates |
+|---|---|
+| `eifo-193-chat` | The chat assistant: `POST /api/v1/me/chat/turns` and `GET /api/v1/me/chat/config`. Created **Off** on deploy; off, both answer 404 (to anonymous callers too), and a turn already running stops at its next step. |
 
 ## Storage
 

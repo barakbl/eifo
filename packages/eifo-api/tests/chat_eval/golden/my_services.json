@@ -1,0 +1,18 @@
+[
+  {"id": "ms-01-en", "lang": "en", "user": "what can I watch on my services tonight? something light",
+   "calls": [{"options": [
+     {"name": "recommendations", "args": {"genres": ["Comedy|קומדיה"]}},
+     {"name": "search_titles", "args": {"genres": ["Comedy|קומדיה"], "services": ["mine"]}}]}]},
+  {"id": "ms-02-he", "lang": "he", "user": "מה יש לי לראות בשירותים שלי?",
+   "calls": [{"options": [
+     {"name": "search_titles", "args": {"services": ["mine"]}},
+     {"name": "recommendations"}]}]},
+  {"id": "ms-03-en", "lang": "en", "user": "thrillers on my services, nothing I've seen",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Thriller|מתח"], "services": ["mine"], "skip": "listed"}}]},
+  {"id": "ms-04-he", "lang": "he", "user": "סדרות בשירותים שלי שעוד לא ראיתי",
+   "calls": [{"name": "search_titles", "args": {"type": "series", "services": ["mine"], "skip": "listed"}}]},
+  {"id": "ms-05-en", "lang": "en", "user": "what's new on my services?",
+   "calls": [{"name": "whats_new"}]},
+  {"id": "ms-06-he", "lang": "he", "user": "מה חדש בנטפליקס?",
+   "calls": [{"name": "whats_new", "args": {"services": ["~netflix|נטפליקס"]}}]}
+]

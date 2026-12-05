@@ -1,0 +1,18 @@
+[
+  {"id": "si-01-en", "lang": "en", "user": "something like Parasite",
+   "calls": [{"name": "find", "args": {"query": "~parasite"}}, {"name": "similar_to", "args": {"title_id": 1001}}]},
+  {"id": "si-02-he", "lang": "he", "user": "משהו כמו פאודה",
+   "calls": [{"name": "find", "args": {"query": "~פאודה|fauda"}}, {"name": "similar_to", "args": {"title_id": 1003}}]},
+  {"id": "si-03-en", "lang": "en", "user": "movies similar to Oldboy",
+   "calls": [{"name": "find", "args": {"query": "~oldboy"}}, {"name": "similar_to", "args": {"title_id": 1002}}]},
+  {"id": "si-04-he", "lang": "he", "user": "סדרות דומות לשובר שורות",
+   "calls": [{"name": "find", "args": {"query": "~שובר שורות|breaking bad"}}, {"name": "similar_to", "args": {"title_id": 1006}}]},
+  {"id": "si-05-en", "lang": "en", "user": "if I liked Dune, what next?",
+   "calls": [{"name": "find", "args": {"query": "~dune"}}, {"name": "similar_to", "args": {"title_id": 1011}}]},
+  {"id": "si-06-he", "lang": "he", "user": "דומה לאמלי אבל יותר חדש",
+   "calls": [{"name": "find", "args": {"query": "~אמלי|amélie|amelie"}}, {"name": "similar_to", "args": {"title_id": 1007}}]},
+  {"id": "si-07-en", "lang": "en", "user": "like Gone Girl, but skip what I've seen",
+   "calls": [{"name": "find", "args": {"query": "~gone girl"}}, {"name": "similar_to", "args": {"title_id": 1009}}]},
+  {"id": "si-08-he", "lang": "he", "user": "כמו שטיסל",
+   "calls": [{"name": "find", "args": {"query": "~שטיסל|shtisel"}}, {"name": "similar_to", "args": {"title_id": 1004}}]}
+]

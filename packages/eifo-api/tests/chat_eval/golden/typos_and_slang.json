@@ -1,0 +1,16 @@
+[
+  {"id": "ty-01-en", "lang": "en", "user": "movies like Parasit",
+   "calls": [{"name": "find", "args": {"query": "~parasit"}}, {"name": "similar_to", "args": {"title_id": 1001}}]},
+  {"id": "ty-02-he", "lang": "he", "user": "משהו כמו פרזיטם",
+   "calls": [{"name": "find", "args": {"query": "~פרזיט"}}, {"name": "similar_to", "args": {"title_id": 1001}}]},
+  {"id": "ty-03-en", "lang": "en", "user": "gimme some scary stuff",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Horror|אימה"]}}]},
+  {"id": "ty-04-he", "lang": "he", "user": "תביא משהו מצחיק",
+   "calls": [{"options": [
+     {"name": "search_titles", "args": {"genres": ["Comedy|קומדיה"]}},
+     {"name": "recommendations", "args": {"genres": ["Comedy|קומדיה"]}}]}]},
+  {"id": "ty-05-en", "lang": "en", "user": "thrillr movies on netflx",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Thriller|מתח"], "services": ["~netfl"]}}]},
+  {"id": "ty-06-he", "lang": "he", "user": "סירטי אקשן",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Action|אקשן|פעולה"]}}]}
+]

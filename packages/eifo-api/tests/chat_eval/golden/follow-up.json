@@ -1,0 +1,60 @@
+[
+  {"id": "fu-01-en", "lang": "en", "user": "only ones under two hours",
+   "history": [
+     {"user": "Korean thrillers"},
+     {"call": "search_titles", "args": {"genres": ["Thriller"], "countries": ["KR"]},
+      "result": {"total": 2, "results": [{"id": 1001, "type": "movie", "name": "Parasite", "name_he": "פרזיטים", "year": 2019}, {"id": 1002, "type": "movie", "name": "Oldboy", "name_he": "אולדבוי", "year": 2003}]}},
+     {"assistant": "Korean thrillers on your services."}],
+   "calls": [{"name": "search_titles", "args": {"genres": ["Thriller|מתח"], "countries": ["KR"], "max_minutes": 120}}]},
+  {"id": "fu-02-he", "lang": "he", "user": "רק ישראליות",
+   "history": [
+     {"user": "סדרות קומדיה"},
+     {"call": "search_titles", "args": {"type": "series", "genres": ["Comedy"]},
+      "result": {"total": 1, "results": [{"id": 1005, "type": "series", "name": "The Crown", "name_he": "הכתר", "year": 2016}]}},
+     {"assistant": "סדרות קומדיה."}],
+   "calls": [{"name": "search_titles", "args": {"type": "series", "genres": ["Comedy|קומדיה"], "countries": ["IL"]}}]},
+  {"id": "fu-03-en", "lang": "en", "user": "which of those is the longest?",
+   "history": [
+     {"user": "Korean thrillers"},
+     {"call": "search_titles", "args": {"genres": ["Thriller"], "countries": ["KR"]},
+      "result": {"total": 2, "results": [{"id": 1001, "type": "movie", "name": "Parasite", "year": 2019}, {"id": 1002, "type": "movie", "name": "Oldboy", "year": 2003}]}},
+     {"assistant": "Korean thrillers on your services."}],
+   "calls": [], "ask_ok": true},
+  {"id": "fu-04-he", "lang": "he", "user": "ספר לי עוד על הראשון",
+   "history": [
+     {"user": "סרטים ישראליים"},
+     {"call": "search_titles", "args": {"countries": ["IL"]},
+      "result": {"total": 1, "results": [{"id": 1003, "type": "series", "name": "Fauda", "name_he": "פאודה", "year": 2015, "genres": ["Thriller"]}]}},
+     {"assistant": "סרטים ישראליים."}],
+   "calls": [], "ask_ok": true},
+  {"id": "fu-05-en", "lang": "en", "user": "now show similar ones",
+   "history": [
+     {"user": "do you have Parasite?"},
+     {"call": "find", "args": {"query": "Parasite"},
+      "result": {"titles": [{"id": 1001, "type": "movie", "name": "Parasite", "name_he": "פרזיטים", "year": 2019}], "people": []}},
+     {"assistant": "Yes, [[1001]] is in Eifo."}],
+   "calls": [{"name": "similar_to", "args": {"title_id": 1001}}]},
+  {"id": "fu-06-he", "lang": "he", "user": "תראה לי דומים",
+   "history": [
+     {"user": "יש לכם את פאודה?"},
+     {"call": "find", "args": {"query": "פאודה"},
+      "result": {"titles": [{"id": 1003, "type": "series", "name": "Fauda", "name_he": "פאודה", "year": 2015}], "people": []}},
+     {"assistant": "כן, [[1003]] באיפה."}],
+   "calls": [{"name": "similar_to", "args": {"title_id": 1003}}]},
+  {"id": "fu-07-en", "lang": "en", "user": "something shorter, under 100 minutes",
+   "history": [
+     {"user": "what should I watch tonight?"},
+     {"call": "recommendations", "args": {},
+      "result": {"on": "the user's services", "picks": [{"id": 1011, "type": "movie", "name": "Dune", "year": 2021, "because_you_rated": {"id": 1001, "name": "Parasite", "my_rating": 9}}]}},
+     {"assistant": "[[1011]] fits your taste."}],
+   "calls": [{"options": [
+     {"name": "recommendations", "args": {"max_minutes": 100}},
+     {"name": "search_titles", "args": {"max_minutes": 100}}]}]},
+  {"id": "fu-08-he", "lang": "he", "user": "ועכשיו רק סרטים",
+   "history": [
+     {"user": "דרמות"},
+     {"call": "search_titles", "args": {"genres": ["Drama"]},
+      "result": {"total": 2, "results": [{"id": 1004, "type": "series", "name": "Shtisel", "name_he": "שטיסל", "year": 2013}, {"id": 1001, "type": "movie", "name": "Parasite", "year": 2019}]}},
+     {"assistant": "דרמות."}],
+   "calls": [{"name": "search_titles", "args": {"type": "movie", "genres": ["Drama|דרמה"]}}]}
+]

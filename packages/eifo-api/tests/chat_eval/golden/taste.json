@@ -1,0 +1,14 @@
+[
+  {"id": "ta-01-en", "lang": "en", "user": "what do I like?",
+   "calls": [{"name": "taste_profile"}]},
+  {"id": "ta-02-he", "lang": "he", "user": "מה הטעם שלי בסרטים?",
+   "calls": [{"name": "taste_profile"}]},
+  {"id": "ta-03-en", "lang": "en", "user": "what should I watch tonight?",
+   "calls": [{"options": [{"name": "recommendations"}, {"name": "taste_profile"}]}]},
+  {"id": "ta-04-he", "lang": "he", "user": "תמליץ לי על משהו",
+   "calls": [{"options": [{"name": "recommendations"}, {"name": "taste_profile"}]}]},
+  {"id": "ta-05-en", "lang": "en", "user": "recommend a drama based on my ratings",
+   "calls": [{"name": "recommendations", "args": {"genres": ["Drama|דרמה"]}}]},
+  {"id": "ta-06-he", "lang": "he", "user": "תמליץ לי על קומדיה לפי הדירוגים שלי",
+   "calls": [{"name": "recommendations", "args": {"genres": ["Comedy|קומדיה"]}}]}
+]

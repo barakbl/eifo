@@ -1,0 +1,18 @@
+[
+  {"id": "pe-01-en", "lang": "en", "user": "movies directed by Bong Joon-ho",
+   "calls": [{"name": "find", "args": {"query": "~bong"}}, {"name": "search_titles", "args": {"person_id": 2001, "person_role": "director"}}]},
+  {"id": "pe-02-he", "lang": "he", "user": "סרטים של דני וילנב",
+   "calls": [{"name": "find", "args": {"query": "~וילנב|villeneuve"}}, {"name": "search_titles", "args": {"person_id": 2004}}]},
+  {"id": "pe-03-en", "lang": "en", "user": "Natalie Portman films",
+   "calls": [{"name": "find", "args": {"query": "~portman"}}, {"name": "search_titles", "args": {"person_id": 2003}}]},
+  {"id": "pe-04-he", "lang": "he", "user": "סדרות עם ליאור רז",
+   "calls": [{"name": "find", "args": {"query": "~ליאור רז|lior raz"}}, {"name": "search_titles", "args": {"person_id": 2005, "type": "series"}}]},
+  {"id": "pe-05-en", "lang": "en", "user": "what did Park Chan-wook direct?",
+   "calls": [{"name": "find", "args": {"query": "~park"}}, {"name": "search_titles", "args": {"person_id": 2002, "person_role": "director"}}]},
+  {"id": "pe-06-he", "lang": "he", "user": "סרטים בכיכובו של טום הנקס",
+   "calls": [{"name": "find", "args": {"query": "~הנקס|hanks"}}, {"name": "search_titles", "args": {"person_id": 2006}}]},
+  {"id": "pe-07-en", "lang": "en", "user": "Tom Hanks films under two hours",
+   "calls": [{"name": "find", "args": {"query": "~hanks"}}, {"name": "search_titles", "args": {"person_id": 2006, "max_minutes": 120}}]},
+  {"id": "pe-08-he", "lang": "he", "user": "סרטים של בונג ג'ון הו שלא ראיתי",
+   "calls": [{"name": "find", "args": {"query": "~בונג|bong"}}, {"name": "search_titles", "args": {"person_id": 2001, "skip": "listed"}}]}
+]

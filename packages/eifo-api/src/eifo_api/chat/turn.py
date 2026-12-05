@@ -1,0 +1,675 @@
+"""One chat turn: the loop that runs the model and the tools, as a stream of events.
+
+``run_turn`` is an async generator of typed events; the router turns them into
+server-sent events. Nothing here knows about HTTP, so the loop is tested
+directly with a ``FakeChatModel``.
+
+Slow mode (``capabilities.advice`` false, the free local model): the model only
+turns the sentence into tool calls. The turn ends as soon as a listing tool has
+returned, and the *server* writes the heading and the "why" line from the
+call's arguments and from data (``wording``). Advice mode adds one more model
+call that explains the picks.
+
+Records: the turn and the usage day are written once, whatever way the turn
+ends (done, cut off, toggled off, error, or the client going away).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import json
+import logging
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from eifo_api.chat import facts
+from eifo_api.chat.bridge import ToolResult as BridgeToolResult
+from eifo_api.chat.context import history_messages, user_message
+from eifo_api.chat.cost import cost_micro_usd
+from eifo_api.chat.grounding import Link, cut, ground, plain
+from eifo_api.chat.messages import (
+    Message,
+    TextDelta,
+    ToolCall,
+    ToolCallDone,
+    Usage,
+)
+from eifo_api.chat.messages import ToolResult as ToolResultMessage
+from eifo_api.chat.models.base import ChatModel, ModelRequest, ModelStream
+from eifo_api.chat.models.errors import ChatModelError, ModelUnavailable
+from eifo_api.chat.profiles import Profile
+from eifo_api.chat.prompt import MAX_CHAT_RESULTS
+from eifo_api.chat.runtime import Toolbox
+from eifo_api.chat.store import append_turn, record_usage, replay
+from eifo_api.chat.wording import (
+    DECLINES,
+    LISTING_TOOLS,
+    NOTICES,
+    Lang,
+    WhyFacts,
+    catalog_href,
+    heading,
+    pills,
+    refine_chips,
+    status_label,
+    why,
+)
+from eifo_core.models import ChatConversation
+
+logger = logging.getLogger("eifo.api.chat")
+
+#: A turn is cut off this long after it starts running (queue time excluded).
+TURN_DEADLINE_SECONDS = 45.0
+#: Tool calls one turn may run, over all its steps.
+MAX_TOOL_CALLS = 6
+#: The longest clarifying question the model may ask in slow mode.
+MAX_QUESTION_CHARS = 200
+
+# --- events ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class TurnStarted:
+    name: ClassVar[str] = "turn"
+    conversation_id: int
+    profile: str
+    lang: Lang
+
+    def data(self) -> dict[str, Any]:
+        return {
+            "conversation_id": self.conversation_id,
+            "profile": self.profile,
+            "lang": self.lang,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Status:
+    name: ClassVar[str] = "status"
+    call_id: str
+    tool: str
+    label: str
+    pills: list[dict[str, str]]
+
+    def data(self) -> dict[str, Any]:
+        return {
+            "call_id": self.call_id,
+            "tool": self.tool,
+            "label": self.label,
+            "pills": self.pills,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Results:
+    name: ClassVar[str] = "results"
+    call_id: str
+    tool: str
+    cards: list[dict[str, Any]]
+    total: int
+    catalog_href: str | None
+    refine: list[dict[str, Any]]
+
+    def data(self) -> dict[str, Any]:
+        return {
+            "call_id": self.call_id,
+            "tool": self.tool,
+            "cards": self.cards,
+            "total": self.total,
+            "catalog_href": self.catalog_href,
+            "refine": self.refine,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Text:
+    """Words for the member. ``kind``: heading, why, answer, question, decline, notice."""
+
+    name: ClassVar[str] = "text"
+    text: str
+    kind: str
+    links: list[Link] = field(default_factory=list)
+    call_id: str | None = None
+
+    def data(self) -> dict[str, Any]:
+        return {
+            "text": self.text,
+            "kind": self.kind,
+            "links": [link.as_dict() for link in self.links],
+            "call_id": self.call_id,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Done:
+    name: ClassVar[str] = "done"
+    outcome: str
+    turn_id: int | None
+    ms: int
+
+    def data(self) -> dict[str, Any]:
+        return {"outcome": self.outcome, "turn_id": self.turn_id, "ms": self.ms}
+
+
+@dataclass(frozen=True, slots=True)
+class Failed:
+    name: ClassVar[str] = "error"
+    code: str
+    message: str
+
+    def data(self) -> dict[str, Any]:
+        return {"code": self.code, "message": self.message}
+
+
+Event = TurnStarted | Status | Results | Text | Done | Failed
+
+_ERROR_MESSAGES: dict[Lang, dict[str, str]] = {
+    "en": {
+        "unavailable": "The assistant is not available right now. The rest of Eifo is.",
+        "model_error": "The assistant could not answer that. Please try again.",
+        "internal": "Something went wrong. Please try again.",
+    },
+    "he": {
+        "unavailable": "העוזר לא זמין כרגע. שאר איפה עובד כרגיל.",
+        "model_error": "העוזר לא הצליח לענות. נסו שוב.",
+        "internal": "משהו השתבש. נסו שוב.",
+    },
+}
+
+
+# --- inputs ---------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class TurnInput:
+    """What the member sent, and what is known about them."""
+
+    user_id: int
+    conversation_id: int
+    message: str
+    lang: Lang
+    today: dt.date
+    #: Names of the services the member saved as theirs.
+    services: tuple[str, ...] = ()
+
+
+@dataclass(slots=True)
+class TurnDeps:
+    """What the loop runs on."""
+
+    model: ChatModel
+    tools: Toolbox
+    profile: Profile
+    token: str
+    session_factory: sessionmaker[Session]
+    #: Whether the chat toggle is still on; asked before every step.
+    toggle_on: Callable[[], bool]
+    #: Held while the turn runs; the cut-off clock starts once it is entered.
+    slot: Callable[[], Any] | None = None
+    deadline_seconds: float = TURN_DEADLINE_SECONDS
+    clock: Callable[[], float] = time.monotonic
+
+
+class _Expired(Exception):  # noqa: N818 - control flow, not an error
+    """The turn ran past its cut-off."""
+
+
+@dataclass(slots=True)
+class _State:
+    outcome: str = ""
+    reply: list[str] = field(default_factory=list)
+    tool_log: list[dict[str, Any]] = field(default_factory=list)
+    result_ids: list[int] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    tool_calls: int = 0
+    declined: bool = False
+    error: Failed | None = None
+    requested: float = 0.0
+    started: float = 0.0
+    first_cards: float | None = None
+    #: Ids tools returned in this conversation, and the names to show for them.
+    allowed: set[int] = field(default_factory=set)
+    names: dict[int, str] = field(default_factory=dict)
+
+
+# --- the loop -------------------------------------------------------------
+
+
+async def run_turn(deps: TurnDeps, inp: TurnInput) -> AsyncIterator[Event]:
+    """Run one turn, yielding its events. Always ends with ``Done``, unless closed early."""
+    state = _State(requested=deps.clock())
+    recorded = False
+    try:
+        try:
+            async with _slot(deps):
+                state.started = deps.clock()
+                yield TurnStarted(inp.conversation_id, deps.profile.label, inp.lang)
+                async for event in _steps(deps, inp, state):
+                    yield event
+        except ModelUnavailable:
+            logger.warning("chat model unavailable")
+            state.outcome = "unavailable"
+            state.error = _failure("unavailable", inp.lang)
+        except ChatModelError as error:
+            logger.warning("chat model failed: %s", error)
+            state.outcome = "model_error"
+            state.error = _failure("model_error", inp.lang)
+        except Exception:
+            logger.exception("chat turn failed")
+            state.outcome = "failed"
+            state.error = _failure("internal", inp.lang)
+        turn_id = _record(deps, inp, state)
+        recorded = True
+        if state.error is not None:
+            yield state.error
+        yield Done(state.outcome, turn_id, _ms(state.started or state.requested, deps.clock()))
+    finally:
+        if not recorded:
+            # Closed from outside: the client went away or the server is stopping.
+            state.outcome = state.outcome or "cancelled"
+            try:
+                _record(deps, inp, state)
+            except Exception:
+                logger.exception("recording a cancelled chat turn failed")
+
+
+class _NoSlot:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+
+def _slot(deps: TurnDeps) -> Any:
+    return deps.slot() if deps.slot is not None else _NoSlot()
+
+
+def _failure(code: str, lang: Lang) -> Failed:
+    return Failed(code, _ERROR_MESSAGES[lang][code])
+
+
+def _ms(start: float, end: float) -> int:
+    return max(0, int((end - start) * 1000))
+
+
+async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator[Event]:
+    profile = deps.profile
+    lang = inp.lang
+    deadline = state.started + deps.deadline_seconds
+    capabilities = profile.capabilities
+    advice = capabilities.advice
+
+    prefix, specs, messages = await _begin(deps, inp, state)
+    explain = False
+    try:
+        for step in range(capabilities.max_steps):
+            if not deps.toggle_on():
+                state.outcome = "stopped"
+                return
+            request = ModelRequest(
+                system=prefix, messages=tuple(messages), tools=() if explain else specs
+            )
+            got = await _model_step(deps, state, request, deadline)
+
+            if explain:
+                answer = _grounded(got.text, state, inp)
+                if answer is not None:
+                    state.reply.append(answer.text)
+                    yield answer
+                    state.outcome = "answered"
+                return
+
+            if not got.calls:
+                notice = _plain_reply(got.text, advice, state, inp)
+                if notice is None:
+                    state.outcome = "empty"
+                    yield _say(state, NOTICES[lang]["empty"], "notice")
+                else:
+                    state.outcome = {"decline": "declined", "question": "clarified"}.get(
+                        notice.kind, "answered"
+                    )
+                    state.declined = notice.kind == "decline"
+                    state.reply.append(notice.text)
+                    yield notice
+                return
+
+            if not deps.toggle_on():
+                state.outcome = "stopped"
+                return
+            room = max(0, MAX_TOOL_CALLS - state.tool_calls)
+            run, skipped = got.calls[:room], got.calls[room:]
+            for call in run:
+                yield Status(
+                    call.id,
+                    call.name,
+                    status_label(call.name, lang),
+                    pills(call.name, call.args, lang),
+                )
+            results = await _run_calls(deps, state, run, deadline)
+            outcomes: list[tuple[ToolCallDone, BridgeToolResult]] = list(
+                zip(run, results, strict=True)
+            )
+            outcomes += [
+                (call, BridgeToolResult("Too many tool calls this turn.", [], is_error=True))
+                for call in skipped
+            ]
+            messages += [ToolCall(c.id, c.name, c.args) for c, _ in outcomes]
+            messages += [ToolResultMessage(c.id, r.text, r.is_error) for c, r in outcomes]
+
+            listed = [(c, r) for c, r in outcomes if c.name in LISTING_TOOLS and not r.is_error]
+            for call, result in outcomes:
+                state.tool_log.append({"name": call.name, "args": call.args})
+                _remember(state, inp, call, result)
+            if not listed:
+                continue  # a lookup: the model may use it in the next step
+
+            for call, result in listed:
+                async for event in _show(deps, inp, state, call, result):
+                    yield event
+            if advice and step + 1 < capabilities.max_steps:
+                explain = True
+                continue
+            state.outcome = "listed"
+            return
+        # Every step was a lookup, or the model never got to explain.
+        if not state.result_ids:
+            state.outcome = "exhausted"
+            yield _say(state, NOTICES[lang]["empty"], "notice")
+        else:
+            state.outcome = "listed"
+    except _Expired:
+        state.outcome = "truncated"
+        logger.info("chat turn cut off after %.0fs", deps.deadline_seconds)
+        yield _say(state, NOTICES[lang]["slow"], "notice")
+
+
+def _say(state: _State, text: str, kind: str, call_id: str | None = None) -> Text:
+    state.reply.append(text)
+    return Text(text, kind, call_id=call_id)
+
+
+async def _begin(
+    deps: TurnDeps, inp: TurnInput, state: _State
+) -> tuple[str, tuple[Any, ...], list[Message]]:
+    """The fixed prefix, the tools, and the messages: history, then this message."""
+    prefix = await deps.tools.prefix()
+    specs = tuple(await deps.tools.specs())
+    with deps.session_factory() as session:
+        turns = replay(session, inp.user_id, inp.conversation_id)
+        earlier = [i for turn in turns for i in (turn.result_ids or []) if isinstance(i, int)]
+        titles = facts.title_names(session, earlier)
+    for title_id, (name_en, name_he, _year) in titles.items():
+        state.names[title_id] = facts.pick_name(name_en, name_he, inp.lang)
+    # Everything the tools showed in this conversation may be linked again.
+    state.allowed.update(earlier)
+    shown = {i: (facts.pick_name(en, he, inp.lang), year) for i, (en, he, year) in titles.items()}
+    messages: list[Message] = history_messages(turns, shown)
+    messages.append(user_message(inp.message, inp.today, inp.lang, inp.services))
+    return prefix, specs, messages
+
+
+# --- one model step ----------------------------------------------------------
+
+
+@dataclass(slots=True)
+class _Step:
+    text: str
+    calls: list[ToolCallDone]
+
+
+async def _within[T](awaitable: Awaitable[T], deadline: float, clock: Callable[[], float]) -> T:
+    remaining = deadline - clock()
+    if remaining <= 0:
+        # Never started (a coroutine) or already running (a future): drop it either way.
+        for method in ("close", "cancel"):
+            drop = getattr(awaitable, method, None)
+            if drop is not None:
+                drop()
+                break
+        raise _Expired
+    try:
+        return await asyncio.wait_for(awaitable, remaining)
+    except TimeoutError:
+        raise _Expired from None
+
+
+async def _next_part(stream: ModelStream) -> Any:
+    try:
+        return await stream.__anext__()
+    except StopAsyncIteration:
+        return None
+
+
+async def _model_step(
+    deps: TurnDeps, state: _State, request: ModelRequest, deadline: float
+) -> _Step:
+    stream = await _within(deps.model.stream(request), deadline, deps.clock)
+    text: list[str] = []
+    calls: list[ToolCallDone] = []
+    try:
+        while True:
+            part = await _within(_next_part(stream), deadline, deps.clock)
+            if part is None:
+                break
+            if isinstance(part, TextDelta):
+                text.append(part.text)
+            elif isinstance(part, ToolCallDone):
+                calls.append(part)
+        usage = stream.usage
+        state.usage = Usage(
+            input=state.usage.input + usage.input,
+            cached_read=state.usage.cached_read + usage.cached_read,
+            cache_write=state.usage.cache_write + usage.cache_write,
+            output=state.usage.output + usage.output,
+        )
+    finally:
+        # The member may have left, or the clock run out: either way, let go of the model.
+        await stream.aclose()
+    return _Step("".join(text), calls)
+
+
+# --- tools --------------------------------------------------------------------
+
+
+async def _safe_call(deps: TurnDeps, call: ToolCallDone) -> BridgeToolResult:
+    try:
+        return await deps.tools.call(deps.token, call.name, call.args)
+    except Exception:
+        logger.exception("chat tool %s failed", call.name)
+        return BridgeToolResult(f"The {call.name} tool failed.", [], is_error=True)
+
+
+async def _run_calls(
+    deps: TurnDeps, state: _State, calls: list[ToolCallDone], deadline: float
+) -> list[BridgeToolResult]:
+    """Run the calls together; the first to fail does not hold the others back."""
+    if not calls:
+        return []
+    state.tool_calls += len(calls)
+    return list(
+        await _within(
+            asyncio.gather(*(_safe_call(deps, call) for call in calls)), deadline, deps.clock
+        )
+    )
+
+
+def _json(text: str) -> Mapping[str, Any]:
+    try:
+        loaded = json.loads(text)
+    except ValueError:
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _remember(state: _State, inp: TurnInput, call: ToolCallDone, result: BridgeToolResult) -> None:
+    """Note the titles a tool returned: they may now be named and linked."""
+    if result.is_error:
+        return
+    for card in result.cards:
+        title_id = card.get("id")
+        if isinstance(title_id, int):
+            state.allowed.add(title_id)
+            state.names[title_id] = facts.pick_name(
+                card.get("name_en"), card.get("name_he"), inp.lang
+            )
+    if call.name == "find":
+        for found in _json(result.text).get("titles") or []:
+            if isinstance(found, dict) and isinstance(found.get("id"), int):
+                state.allowed.add(found["id"])
+                state.names[found["id"]] = facts.pick_name(
+                    found.get("name"), found.get("name_he"), inp.lang
+                )
+
+
+# --- what the member sees ----------------------------------------------------------
+
+
+async def _show(
+    deps: TurnDeps, inp: TurnInput, state: _State, call: ToolCallDone, result: BridgeToolResult
+) -> AsyncIterator[Event]:
+    """The cards of a listing call, then the server's own words about them."""
+    lang = inp.lang
+    cards = result.cards[:MAX_CHAT_RESULTS]
+    total = _json(result.text).get("total")
+    with deps.session_factory() as session:
+        href = catalog_href(call.name, call.args, lambda names: facts.genre_ids(session, names))
+        seed_title, person = _names_for(session, call, lang)
+        why_facts = _why_facts(session, inp, call, cards, seed_title)
+    if state.first_cards is None:
+        state.first_cards = deps.clock()
+    for card in cards:
+        if isinstance(card.get("id"), int) and card["id"] not in state.result_ids:
+            state.result_ids.append(card["id"])
+    yield Results(
+        call.id,
+        call.name,
+        cards,
+        total if isinstance(total, int) else len(cards),
+        href,
+        refine_chips(call.name, call.args, lang),
+    )
+    line = cut(plain(heading(call.name, call.args, lang, seed_title=seed_title, person=person)))
+    state.reply.append(line)
+    yield Text(line, "heading", call_id=call.id)
+    if not deps.profile.capabilities.advice:
+        reason = why(call.name, call.args, lang, why_facts)
+        if reason:
+            reason = cut(plain(reason))
+            state.reply.append(reason)
+            yield Text(reason, "why", call_id=call.id)
+
+
+def _names_for(session: Session, call: ToolCallDone, lang: Lang) -> tuple[str | None, str | None]:
+    """The title ``similar_to`` started from and the person ``person_id`` means."""
+    seed_title: str | None = None
+    seed_id = call.args.get("title_id")
+    if call.name == "similar_to" and isinstance(seed_id, int):
+        found = facts.title_names(session, [seed_id]).get(seed_id)
+        seed_title = facts.pick_name(found[0], found[1], lang) or None if found else None
+    person: str | None = None
+    person_id = call.args.get("person_id")
+    if isinstance(person_id, int):
+        person = facts.person_name(session, person_id, lang)
+    return seed_title, person
+
+
+def _why_facts(
+    session: Session,
+    inp: TurnInput,
+    call: ToolCallDone,
+    cards: list[dict[str, Any]],
+    seed_title: str | None,
+) -> WhyFacts:
+    favourite: str | None = None
+    rating: int | None = None
+    for card in cards:
+        seed = card.get("seed")
+        if isinstance(seed, dict) and seed.get("name"):
+            favourite = str(seed["name"])
+            raw = seed.get("rating")
+            rating = raw if isinstance(raw, int) else None
+            break
+    person = None
+    if seed_title is None and favourite is None:
+        ids = [c["id"] for c in cards if isinstance(c.get("id"), int)]
+        person = facts.liked_person(session, inp.user_id, ids, inp.lang)
+    return WhyFacts(
+        seed_title=seed_title,
+        favourite=favourite,
+        favourite_rating=rating,
+        liked_person=person[0] if person else None,
+        liked_role=person[1] if person else None,
+    )
+
+
+def _grounded(text: str, state: _State, inp: TurnInput, kind: str = "answer") -> Text | None:
+    cleaned, links = ground(text, state.allowed, state.names)
+    if not cleaned:
+        return None
+    return Text(cleaned, kind, links)
+
+
+def _plain_reply(text: str, advice: bool, state: _State, inp: TurnInput) -> Text | None:
+    """What the model said without calling a tool, if it may be shown.
+
+    Always allowed: the decline sentence. Slow mode otherwise shows only a short
+    clarifying question; advice mode shows an answer (grounded, plain, cut).
+    """
+    cleaned = plain(text)
+    bare = cleaned.strip(" \"'“”")
+    for sentence in DECLINES.values():
+        if bare == sentence:
+            return Text(sentence, "decline")
+    if not cleaned:
+        return None
+    if cleaned.endswith(("?", "\uff1f")) and len(cleaned) <= MAX_QUESTION_CHARS:
+        return _grounded(cleaned, state, inp, "question")
+    if advice:
+        return _grounded(cleaned, state, inp)
+    return None
+
+
+# --- the record -----------------------------------------------------------------------
+
+
+def _record(deps: TurnDeps, inp: TurnInput, state: _State) -> int | None:
+    """Store the turn and add it to the day's usage. Returns the turn's id."""
+    now = deps.clock()
+    cost = cost_micro_usd(deps.profile.price, state.usage)
+    with deps.session_factory() as session:
+        conversation = session.get(ChatConversation, inp.conversation_id)
+        if conversation is None:  # deleted while the turn ran
+            return None
+        turn = append_turn(
+            session,
+            conversation,
+            message=inp.message,
+            reply=" ".join(state.reply),
+            tool_calls=state.tool_log,
+            result_ids=state.result_ids,
+            outcome=state.outcome,
+            profile_key=deps.profile.key,
+            ms_first_cards=(
+                _ms(state.started, state.first_cards) if state.first_cards is not None else None
+            ),
+            ms_done=_ms(state.started or state.requested, now),
+            ms_queued=_ms(state.requested, state.started) if state.started else None,
+            input_tokens=state.usage.input,
+            cached_tokens=state.usage.cached_read,
+            output_tokens=state.usage.output,
+            cost_micro_usd=cost,
+        )
+        record_usage(
+            session,
+            inp.user_id,
+            turns=0 if state.outcome == "unavailable" else 1,
+            declines=1 if state.declined else 0,
+            cost_micro_usd=cost,
+        )
+        return turn.id

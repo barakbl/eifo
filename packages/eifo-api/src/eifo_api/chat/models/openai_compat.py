@@ -6,6 +6,7 @@ compatible endpoint differ only in ``base_url`` and key.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -52,6 +53,9 @@ _SDK_PARAMS = frozenset(
         "user",
     }
 )
+
+#: How long the health probe waits for the runtime to answer.
+HEALTH_TIMEOUT_SECONDS = 3.0
 
 #: Local servers ignore the key, but the SDK insists on a non-empty one.
 _PLACEHOLDER_KEY = "none"
@@ -388,6 +392,15 @@ class OpenAICompatModel:
         for index, call in attempt.calls.items():
             if not call.id:
                 call.id = f"call_{index}"
+
+    async def healthy(self) -> bool:
+        """Whether the runtime answers at all (its model list), within a few seconds."""
+        try:
+            await asyncio.wait_for(self._client.models.list(), timeout=HEALTH_TIMEOUT_SECONDS)
+        except Exception as exc:
+            log.info("chat runtime is not healthy: %s", map_error(exc))
+            return False
+        return True
 
     async def warm(self, prefix: ModelRequest) -> None:
         """Send the fixed prefix with ``max_tokens=1`` so the runtime caches it."""

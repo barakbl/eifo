@@ -287,6 +287,17 @@ class TestDeclines:
             assert row is not None
             assert not row.locked
 
+    def test_busy_turns_do_not_break_the_streak_or_fill_the_conversation(self, env: Env) -> None:
+        with env.factory() as session:
+            conversation = store.create_or_continue(session, env.user_id)
+            store.append_turn(session, conversation, message="m", outcome="declined")
+            store.append_turn(session, conversation, message="m", outcome="busy")
+            store.append_turn(session, conversation, message="m", outcome="declined")
+            store.append_turn(session, conversation, message="m", outcome="unavailable")
+            store.append_turn(session, conversation, message="m", outcome="declined")
+            assert store.lock_on_decline_streak(session, conversation, 3)
+            assert store.turn_count(session, conversation.id) == 3
+
     def test_the_streak_helper(self, env: Env) -> None:
         with env.factory() as session:
             conversation = store.create_or_continue(session, env.user_id)
@@ -351,6 +362,28 @@ class TestRateAndQueue:
         env.app.state.settings.serve_workers = 2
 
         assert env.post(message="hi").status_code == 503
+        assert env.client.get(CONFIG).json()["available"] is False
+
+
+class TestConfigAvailability:
+    def test_a_member_is_available(self, env: Env) -> None:
+        install(env.app, FakeChatModel([search_turn()]))
+        assert env.client.get(CONFIG).json()["available"] is True
+
+    def test_a_zero_override_is_unavailable(self, env: Env) -> None:
+        install(env.app, FakeChatModel([search_turn()]))
+        with env.factory() as session:
+            user = session.get(User, env.user_id)
+            assert user is not None
+            user.chat_quota_override = 0
+            session.commit()
+        assert env.client.get(CONFIG).json()["available"] is False
+
+    def test_a_non_member_is_unavailable(self, env: Env) -> None:
+        install(env.app, FakeChatModel([search_turn()]))
+        with env.factory() as session:
+            session.delete(session.get(Member, GOOGLE_EMAIL))
+            session.commit()
         assert env.client.get(CONFIG).json()["available"] is False
 
 

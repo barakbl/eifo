@@ -102,6 +102,8 @@ async def chat_config(request: Request, principal: PrincipalDep) -> ChatConfigOu
         left = gates.turns_left(session, settings, principal, now)
         if budget.paused(session, profile, settings, now):
             available = False
+        if not gates.can_chat(session, settings, principal):
+            available = False
     return ChatConfigOut(
         available=available,
         label=profile.label,

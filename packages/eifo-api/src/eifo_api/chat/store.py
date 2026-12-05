@@ -231,6 +231,11 @@ def _delete_conversations(session: Session, ids: list[int]) -> None:
     session.expire_all()
 
 
+#: Turns the model never saw and that cost the member nothing: they neither fill a
+#: conversation nor break a run of declines.
+FREE_OUTCOMES = ("busy", "unavailable")
+
+
 def lock_on_decline_streak(session: Session, conversation: ChatConversation, streak: int) -> bool:
     """Lock the conversation when its last ``streak`` turns were all declined.
 
@@ -239,7 +244,10 @@ def lock_on_decline_streak(session: Session, conversation: ChatConversation, str
     outcomes = list(
         session.scalars(
             select(ChatTurn.outcome)
-            .where(ChatTurn.conversation_id == conversation.id)
+            .where(
+                ChatTurn.conversation_id == conversation.id,
+                ChatTurn.outcome.not_in(FREE_OUTCOMES),
+            )
             .order_by(ChatTurn.id.desc())
             .limit(streak)
         )
@@ -252,12 +260,15 @@ def lock_on_decline_streak(session: Session, conversation: ChatConversation, str
 
 
 def turn_count(session: Session, conversation_id: int) -> int:
-    """How many turns a conversation holds."""
+    """How many turns a conversation holds (not counting busy or unavailable ones)."""
     return (
         session.scalar(
             select(func.count())
             .select_from(ChatTurn)
-            .where(ChatTurn.conversation_id == conversation_id)
+            .where(
+                ChatTurn.conversation_id == conversation_id,
+                ChatTurn.outcome.not_in(FREE_OUTCOMES),
+            )
         )
         or 0
     )

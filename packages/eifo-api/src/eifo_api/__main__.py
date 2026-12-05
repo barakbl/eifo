@@ -60,6 +60,9 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     if args.workers > 1:
         _share_request_counts()
+        # --workers overrides the setting; the workers (and chat's single-worker
+        # guard) read the setting, so hand them the real count.
+        os.environ["EIFO_SERVE_WORKERS"] = str(args.workers)
 
     uvicorn.run(
         "eifo_api.main:app",

@@ -72,3 +72,12 @@ def check_quota(
 def turns_left(session: Session, settings: Settings, principal: Principal, now: dt.datetime) -> int:
     quota = quota_for(principal.user.chat_quota_override, principal.is_admin, settings)
     return max(0, quota - turns_used(session, principal.user.id, now))
+
+
+def can_chat(session: Session, settings: Settings, principal: Principal) -> bool:
+    """Whether this caller may send a turn at all: a member's browser session with a quota."""
+    try:
+        member_gate(session, settings, principal)
+    except HTTPException:
+        return False
+    return quota_for(principal.user.chat_quota_override, principal.is_admin, settings) > 0

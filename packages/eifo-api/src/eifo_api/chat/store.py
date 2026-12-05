@@ -14,7 +14,7 @@ import logging
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from eifo_core.models import ChatConversation, ChatTurn, ChatUsageDay
@@ -229,3 +229,61 @@ def _delete_conversations(session: Session, ids: list[int]) -> None:
         session.execute(delete(ChatConversation).where(ChatConversation.id.in_(chunk)))
     session.commit()
     session.expire_all()
+
+
+#: Turns the model never saw and that cost the member nothing: they neither fill a
+#: conversation nor break a run of declines.
+FREE_OUTCOMES = ("busy", "unavailable")
+
+
+def lock_on_decline_streak(session: Session, conversation: ChatConversation, streak: int) -> bool:
+    """Lock the conversation when its last ``streak`` turns were all declined.
+
+    Returns whether it is locked now. Call after the turn is stored.
+    """
+    outcomes = list(
+        session.scalars(
+            select(ChatTurn.outcome)
+            .where(
+                ChatTurn.conversation_id == conversation.id,
+                ChatTurn.outcome.not_in(FREE_OUTCOMES),
+            )
+            .order_by(ChatTurn.id.desc())
+            .limit(streak)
+        )
+    )
+    if len(outcomes) == streak and all(o == "declined" for o in outcomes):
+        conversation.locked = True
+        session.commit()
+        logger.info("chat conversation %s locked after %d declines", conversation.id, streak)
+    return bool(conversation.locked)
+
+
+def turn_count(session: Session, conversation_id: int) -> int:
+    """How many turns a conversation holds (not counting busy or unavailable ones)."""
+    return (
+        session.scalar(
+            select(func.count())
+            .select_from(ChatTurn)
+            .where(
+                ChatTurn.conversation_id == conversation_id,
+                ChatTurn.outcome.not_in(FREE_OUTCOMES),
+            )
+        )
+        or 0
+    )
+
+
+def month_start(now: dt.datetime | None = None) -> dt.date:
+    """The first day (Asia/Jerusalem) of the month containing ``now``."""
+    return jerusalem_day(now).replace(day=1)
+
+
+def month_spend_micro_usd(session: Session, *, now: dt.datetime | None = None) -> int:
+    """What every member's turns cost so far this month (Asia/Jerusalem)."""
+    total = session.scalar(
+        select(func.coalesce(func.sum(ChatUsageDay.cost_micro_usd), 0)).where(
+            ChatUsageDay.day >= month_start(now)
+        )
+    )
+    return int(total or 0)

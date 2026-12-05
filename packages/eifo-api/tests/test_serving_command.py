@@ -6,6 +6,8 @@ every test here stops at "what were we about to ask it for".
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -80,6 +82,23 @@ class TestHowManyWorkers:
         command.main([])
 
         assert asked["workers"] == 3
+
+
+class TestWorkersReachTheApp:
+    def test_the_flag_is_handed_to_the_workers_through_the_setting(
+        self,
+        asked: dict[str, Any],
+        settings_from_env: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """Chat refuses to run with several workers, so they must see the real count."""
+        settings_from_env(EIFO_AUTO_MIGRATE="false", EIFO_SERVE_WORKERS="1")
+        monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+
+        command.main(["--workers", "2"])
+
+        assert os.environ["EIFO_SERVE_WORKERS"] == "2"
 
 
 class TestWorkersAndMigrations:

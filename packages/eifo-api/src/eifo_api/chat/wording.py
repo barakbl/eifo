@@ -501,7 +501,7 @@ def _without(args: Mapping[str, Any], *keys: str) -> dict[str, Any]:
 
 
 #: The arguments each listing tool understands, so a chip never invents one.
-_SUPPORTED: dict[str, frozenset[str]] = {
+SUPPORTED_ARGS: dict[str, frozenset[str]] = {
     "search_titles": frozenset(
         {"services", "type", "genres", "year_from", "year_to", "min_score", "max_minutes", "skip"}
     ),
@@ -518,7 +518,7 @@ def refine_chips(tool: str, args: Mapping[str, Any], lang: Lang) -> list[dict[st
 
     The client sends ``args`` back as the next call; nothing here runs a tool.
     """
-    supported = _SUPPORTED.get(tool, frozenset())
+    supported = SUPPORTED_ARGS.get(tool, frozenset())
     chips: list[dict[str, Any]] = []
 
     def add(label_en: str, label_he: str, new_args: dict[str, Any]) -> None:
@@ -536,13 +536,18 @@ def refine_chips(tool: str, args: Mapping[str, Any], lang: Lang) -> list[dict[st
         higher = min(90, (score or 60) + 10)
         if higher != score:
             add("Higher score", "ציון גבוה יותר", {**args, "min_score": higher})
-    if "skip" in supported and args.get("skip") != "listed":
-        add("Only unseen", "רק מה שלא ראיתי", {**args, "skip": "listed"})
     names = _service_names(args)
     if "services" in supported and names:
         add("Any service", "בכל שירות", _without(args, "services"))
     elif "services" in supported and tool != "whats_new":
         add("My services", "השירותים שלי", {**args, "services": ["mine"]})
+    if "type" in supported:
+        if not args.get("type"):
+            add("Only movies", "רק סרטים", {**args, "type": "movie"})
+        else:
+            add("Any type", "בכל סוג", _without(args, "type"))
+    if "skip" in supported and args.get("skip") != "listed":
+        add("Only unseen", "רק מה שלא ראיתי", {**args, "skip": "listed"})
     if "genres" in supported and args.get("genres"):
         add("Any genre", "בכל ז'אנר", _without(args, "genres"))
     if "min_score" in supported and score:

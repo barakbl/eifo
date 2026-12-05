@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { ApiError, setCsrfToken } from "../js/api.js";
-import { createSseParser, streamTurn } from "../js/chatstream.js";
+import { createSseParser, streamRecipe, streamRefine, streamTurn } from "../js/chatstream.js";
 
 const FRAMES =
   ": keep-alive\n\n" +
@@ -136,5 +136,63 @@ describe("streamTurn", () => {
 
     assert.deepEqual(await pending, []);
     assert.equal(received, controller.signal);
+  });
+});
+
+describe("streamRecipe and streamRefine", () => {
+  it("post a starter key and a refine chip to their own routes", async () => {
+    setCsrfToken("tok");
+    const seen = [];
+    const fetchImpl = async (url, init) => {
+      seen.push({ url, body: JSON.parse(init.body), csrf: init.headers["X-CSRF-Token"] });
+      return sseResponse(new TextEncoder().encode(FRAMES), { chunk: 7 });
+    };
+
+    const first = [];
+    for await (const item of streamRecipe({
+      key: "short_comedies",
+      conversationId: 7,
+      lang: "he",
+      fetchImpl,
+    })) {
+      first.push(item);
+    }
+    for await (const _ of streamRefine({
+      conversationId: 7,
+      tool: "search_titles",
+      args: { type: "movie" },
+      label: "Only movies",
+      fetchImpl,
+    })) {
+      void _;
+    }
+
+    assert.deepEqual(first, EXPECTED);
+    assert.equal(seen[0].url, "/api/v1/me/chat/recipes/short_comedies");
+    assert.deepEqual(seen[0].body, { conversation_id: 7, lang: "he" });
+    assert.equal(seen[1].url, "/api/v1/me/chat/refine");
+    assert.deepEqual(seen[1].body, {
+      conversation_id: 7,
+      tool: "search_titles",
+      args: { type: "movie" },
+      label: "Only movies",
+    });
+    assert.equal(seen[1].csrf, "tok");
+  });
+
+  it("throws ApiError on a non-ok response", async () => {
+    const fetchImpl = async () => ({
+      ok: false,
+      status: 404,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({ detail: "No such starter" }),
+      text: async () => "",
+    });
+    await assert.rejects(
+      async () => {
+        for await (const _ of streamRecipe({ key: "nope", fetchImpl })) void _;
+      },
+      (error) => error instanceof ApiError && error.status === 404,
+    );
   });
 });

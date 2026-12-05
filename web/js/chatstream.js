@@ -5,7 +5,7 @@
  * anywhere, even inside a multi-byte character) are testable without a network.
  */
 
-import { postChatTurn } from "./api.js";
+import { postChatRecipe, postChatRefine, postChatTurn } from "./api.js";
 
 /**
  * Parse an SSE text stream.
@@ -73,10 +73,30 @@ export function createSseParser(onEvent) {
  * A non-OK response throws `ApiError` before anything is yielded. Aborting
  * through `signal` ends the iteration quietly: Stop is not an error.
  */
-export async function* streamTurn({ message, conversationId, lang, signal, fetchImpl }) {
+export function streamTurn({ message, conversationId, lang, signal, fetchImpl }) {
+  return streamOf(
+    () => postChatTurn({ message, conversationId, lang, signal }, fetchImpl),
+    signal,
+  );
+}
+
+/** A starter chip's events: the same shape as a turn, answered without the model. */
+export function streamRecipe({ key, conversationId, lang, signal, fetchImpl }) {
+  return streamOf(() => postChatRecipe({ key, conversationId, lang, signal }, fetchImpl), signal);
+}
+
+/** A refine chip's events: the result's call again, with the chip's arguments. */
+export function streamRefine({ conversationId, tool, args, label, lang, signal, fetchImpl }) {
+  return streamOf(
+    () => postChatRefine({ conversationId, tool, args, label, lang, signal }, fetchImpl),
+    signal,
+  );
+}
+
+async function* streamOf(open, signal) {
   let response;
   try {
-    response = await postChatTurn({ message, conversationId, lang, signal }, fetchImpl);
+    response = await open();
   } catch (error) {
     if (error?.name === "AbortError") return;
     throw error;

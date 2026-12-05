@@ -658,8 +658,18 @@ def _plain_reply(text: str, advice: bool, state: _State, inp: TurnInput) -> Text
 # --- the record -----------------------------------------------------------------------
 
 
-def _record(deps: TurnDeps, inp: TurnInput, state: _State) -> int | None:
-    """Store the turn and add it to the day's usage. Returns the turn's id."""
+def _record(
+    deps: TurnDeps,
+    inp: TurnInput,
+    state: _State,
+    *,
+    counts: bool = True,
+    profile_key: str | None = None,
+) -> int | None:
+    """Store the turn and add it to the day's usage. Returns the turn's id.
+
+    ``counts`` false is for the instant paths, which cost no quota.
+    """
     now = deps.clock()
     cost = cost_micro_usd(deps.profile.price, state.usage)
     with deps.session_factory() as session:
@@ -674,7 +684,7 @@ def _record(deps: TurnDeps, inp: TurnInput, state: _State) -> int | None:
             tool_calls=state.tool_log,
             result_ids=state.result_ids,
             outcome=state.outcome,
-            profile_key=deps.profile.key,
+            profile_key=profile_key or deps.profile.key,
             ms_first_cards=(
                 _ms(state.started, state.first_cards) if state.first_cards is not None else None
             ),
@@ -688,7 +698,7 @@ def _record(deps: TurnDeps, inp: TurnInput, state: _State) -> int | None:
         record_usage(
             session,
             inp.user_id,
-            turns=0 if _free(state) else 1,
+            turns=0 if _free(state) or not counts else 1,
             declines=1 if state.declined else 0,
             cost_micro_usd=cost,
         )

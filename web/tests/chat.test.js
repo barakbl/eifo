@@ -21,6 +21,7 @@ class Element {
     this.attrs = {};
     this.children = [];
     this.dataset = {};
+    this.listeners = {};
     this.className = "";
     this._text = null;
     this.style = { setProperty() {} };
@@ -35,7 +36,9 @@ class Element {
   setAttribute(key, value) {
     this.attrs[key] = value;
   }
-  addEventListener() {}
+  addEventListener(type, listener) {
+    this.listeners[type] = listener;
+  }
   append(...nodes) {
     this.children.push(...nodes);
   }
@@ -124,6 +127,54 @@ describe("renderCards", () => {
       const node = chat.renderCards({ cards: [card(1)], total: 1, catalog_href: href }, "en", t);
       assert.doesNotMatch(node.textContent, /Open in catalog/, href);
     }
+  });
+});
+
+describe("renderRefineChips", () => {
+  const results = {
+    tool: "search_titles",
+    cards: [card(1)],
+    total: 1,
+    refine: [
+      { label: "Only movies", args: { type: "movie" } },
+      { label: "Any service", args: {} },
+    ],
+  };
+
+  it("makes one button per chip and calls back with the result and the chip", () => {
+    const calls = [];
+    const node = chat.renderRefineChips(results, t, (r, chip) => calls.push([r, chip]));
+    const buttons = [];
+    walk(node, (n) => {
+      if (n.tag === "button") buttons.push(n);
+    });
+    assert.deepEqual(
+      buttons.map((b) => b.textContent),
+      ["Only movies", "Any service"],
+    );
+    buttons[0].listeners.click();
+    buttons[1].listeners.click();
+    assert.deepEqual(
+      calls.map(([r, chip]) => [r.tool, chip.label, chip.args]),
+      [
+        ["search_titles", "Only movies", { type: "movie" }],
+        ["search_titles", "Any service", {}],
+      ],
+    );
+  });
+
+  it("shows no chips without a handler, or without chips", () => {
+    assert.equal(chat.renderRefineChips(results, t, null), null);
+    assert.equal(chat.renderRefineChips({ ...results, refine: [] }, t, () => {}), null);
+    assert.equal(chat.renderRefineChips({ ...results, refine: [{ label: "" }] }, t, () => {}), null);
+  });
+
+  it("puts the chips under the cards of a message, and only with a handler", () => {
+    const items = [{ type: "results", ...results }];
+    const withChips = chat.renderMessage(items, { language: "en", t, onRefine: () => {} });
+    const without = chat.renderMessage(items, { language: "en", t });
+    assert.match(withChips.textContent, /Only movies/);
+    assert.doesNotMatch(without.textContent, /Only movies/);
   });
 });
 

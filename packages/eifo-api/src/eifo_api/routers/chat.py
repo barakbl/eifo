@@ -18,9 +18,19 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
 from eifo_api.chat import budget, facts, gates
+from eifo_api.chat.instant import (
+    MAX_TITLE_CHARS,
+    RECIPES,
+    clean_refine_args,
+    recipe_call,
+    run_instant,
+    title_call,
+)
+from eifo_api.chat.messages import ToolCallDone
 from eifo_api.chat.profiles import profile_for
 from eifo_api.chat.queue import AlreadyLive, Busy
 from eifo_api.chat.runtime import get_runtime
@@ -40,11 +50,12 @@ from eifo_api.chat.store import (
     turn_count,
     usage_for_day,
 )
-from eifo_api.chat.turn import TurnDeps, TurnInput, run_turn
+from eifo_api.chat.turn import Event, TurnDeps, TurnInput, run_turn
 from eifo_api.chat.wording import normalise_lang, notice_text
 from eifo_api.converters import hydrate_titles, to_card
 from eifo_api.deps import CsrfDep, PrincipalDep
 from eifo_api.ratelimit import Draw, Rate
+from eifo_api.routers.catalog import _suggest_titles
 from eifo_api.toggles import is_on
 from eifo_core.types import utcnow
 
@@ -86,6 +97,29 @@ class NoticeOut(BaseModel):
     seen: bool
 
 
+class RecipeRequest(BaseModel):
+    """Run a starter chip."""
+
+    conversation_id: int | None = None
+    lang: str | None = Field(default=None, max_length=16)
+
+
+class RefineRequest(BaseModel):
+    """Re-run a result's call with the arguments of one of its refine chips."""
+
+    conversation_id: int
+    tool: str = Field(max_length=64)
+    args: dict[str, Any] = Field(default_factory=dict)
+    #: What the chip said; stored as the member's message.
+    label: str = Field(default="", max_length=200)
+    lang: str | None = Field(default=None, max_length=16)
+
+
+class StarterOut(BaseModel):
+    key: str
+    label: str
+
+
 class ChatConfigOut(BaseModel):
     """What the chat panel needs before the first message."""
 
@@ -97,7 +131,7 @@ class ChatConfigOut(BaseModel):
     turns_left: int | None = None
     turns_today: int = 0
     #: Suggested first messages.
-    starters: list[str] = Field(default_factory=list)
+    starters: list[StarterOut] = Field(default_factory=list)
     profile: str
     notice: NoticeOut
 
@@ -115,6 +149,7 @@ async def chat_config(
     app = request.app
     settings = app.state.settings
     now = utcnow()
+    chat_lang = normalise_lang(lang or request.headers.get("accept-language"))
     profile = profile_for(principal.user, settings)
     runtime = get_runtime(app)
     available = _single_worker(request) and await runtime.available(profile)
@@ -137,7 +172,7 @@ async def chat_config(
         label=profile.label,
         turns_left=left,
         turns_today=used,
-        starters=[],
+        starters=[StarterOut(key=r.key, label=r.label(chat_lang)) for r in RECIPES.values()],
         profile=profile.key,
         notice=notice,
     )
@@ -272,36 +307,36 @@ async def post_notice_seen(request: Request, principal: PrincipalDep, _csrf: Csr
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
-@router.post(
-    "/me/chat/turns",
-    summary="Send a message; the answer streams back as server-sent events",
-    response_class=StreamingResponse,
-    responses={
-        200: {"content": {"text/event-stream": {}}},
-        400: {"description": "Empty or too long a message"},
-        401: {"description": "Not signed in"},
-        403: {"description": "Not a member, an API token, no CSRF token, or chat is off for you"},
-        404: {"description": "No such conversation"},
-        409: {"description": "A turn is already running, or the conversation is closed or full"},
-        429: {"description": "Too fast, today's turns used, or Chat is busy"},
-        503: {"description": "Chat is paused or cannot run in this deployment"},
-    },
-)
-async def post_turn(
-    body: TurnRequest, request: Request, principal: PrincipalDep, _csrf: CsrfDep
-) -> StreamingResponse:
-    """Events: ``turn``, ``queue``, ``status``, ``results``, ``text``, ``done`` and ``error``."""
+def _prepare(
+    request: Request,
+    principal: PrincipalDep,
+    conversation_id: int | None,
+    message: str,
+    lang_hint: str | None,
+    *,
+    match_title: bool = False,
+    instant: bool = False,
+) -> tuple[TurnDeps, TurnInput, tuple[int, str] | None]:
+    """Resolve the conversation and build the turn's inputs.
+
+    With ``match_title``, also the ``(id, name)`` of the one title the message
+    names exactly, if any. A turn that runs the model (neither ``instant`` nor a
+    title match) is also checked against the budget, the queue and today's quota,
+    and holds a queue ticket in the returned deps.
+    """
     app = request.app
     settings = app.state.settings
     limits = settings.chat
     user_id = principal.user.id
     now = utcnow()
     source_ids = list(principal.user.my_source_ids or [])
-    lang = normalise_lang(body.lang or request.headers.get("accept-language"))
+    lang = normalise_lang(lang_hint or request.headers.get("accept-language"))
     profile = profile_for(principal.user, settings)
     runtime = get_runtime(app)
     queue = runtime.queue
-    message = body.message.strip()
+    message = message.strip()
+    matched: tuple[int, str] | None = None
+    ticket = None
 
     with app.state.session_factory() as session:
         gates.member_gate(session, settings, principal)
@@ -314,7 +349,6 @@ async def post_turn(
             )
         if not _single_worker(request):
             raise HTTPException(status_code=503, detail="Chat needs a single API worker.")
-        conversation_id = body.conversation_id
         if conversation_id is not None:
             try:
                 create_or_continue(session, user_id, conversation_id)
@@ -324,14 +358,18 @@ async def post_turn(
                 raise HTTPException(status_code=409, detail="This conversation is closed") from None
             if turn_count(session, conversation_id) >= limits.max_conversation_turns:
                 raise HTTPException(status_code=409, detail="This conversation is full")
-        if budget.paused(session, profile, settings, now):
-            raise HTTPException(
-                status_code=503,
-                detail="Chat is paused until next month.",
-                headers={"Retry-After": str(budget.seconds_to_resume(now))},
-            )
-        if queue.is_live(user_id):
-            raise HTTPException(status_code=409, detail="You already have a turn running")
+        if match_title:
+            matched = _exact_title(session, message)
+        model_turn = not instant and matched is None
+        if model_turn:
+            if budget.paused(session, profile, settings, now):
+                raise HTTPException(
+                    status_code=503,
+                    detail="Chat is paused until next month.",
+                    headers={"Retry-After": str(budget.seconds_to_resume(now))},
+                )
+            if queue.is_live(user_id):
+                raise HTTPException(status_code=409, detail="You already have a turn running")
         if settings.rate_limit:
             wait = app.state.rate_buckets.take(
                 [
@@ -349,23 +387,27 @@ async def post_turn(
                     detail="Slow down a little.",
                     headers={"Retry-After": str(max(1, int(wait + 0.999)))},
                 )
-        gates.check_quota(session, settings, principal, now)
-        try:
-            ticket = queue.admit(user_id)
-        except AlreadyLive:
-            raise HTTPException(status_code=409, detail="You already have a turn running") from None
-        except Busy as busy:
-            raise HTTPException(
-                status_code=429,
-                detail="Chat is busy",
-                headers={"Retry-After": str(busy.retry_after)},
-            ) from None
+        if model_turn:
+            gates.check_quota(session, settings, principal, now)
+            try:
+                ticket = queue.admit(user_id)
+            except AlreadyLive:
+                raise HTTPException(
+                    status_code=409, detail="You already have a turn running"
+                ) from None
+            except Busy as busy:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Chat is busy",
+                    headers={"Retry-After": str(busy.retry_after)},
+                ) from None
         try:
             conversation = create_or_continue(session, user_id, conversation_id)
             conversation_id = conversation.id
             services = facts.saved_service_names(session, source_ids)
         except BaseException:
-            ticket.release()
+            if ticket is not None:
+                ticket.release()
             raise
 
     inp = TurnInput(
@@ -389,22 +431,120 @@ async def post_turn(
             decline_lock=limits.decline_lock,
         )
     except BaseException:
-        ticket.release()
+        if ticket is not None:
+            ticket.release()
         raise
+    return deps, inp, matched
+
+
+def _exact_title(session: Session, message: str) -> tuple[int, str] | None:
+    """The one title whose name is exactly the message (any case), else ``None``."""
+    if len(message) > MAX_TITLE_CHARS:
+        return None
+    wanted = message.casefold()
+    hits = [
+        (t.id, name)
+        for t in _suggest_titles(session, message, limit=5)
+        for name in (t.name_en, t.name_he)
+        if name and name.casefold().strip() == wanted
+    ]
+    ids = {title_id for title_id, _ in hits}
+    return hits[0] if len(ids) == 1 else None
+
+
+def _stream(request: Request, deps: TurnDeps, events: AsyncIterator[Event]) -> StreamingResponse:
     return StreamingResponse(
-        _frames(request, deps, inp),
+        _frames(request, deps, events),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         # In case the stream never starts (the client left first): nothing else
         # would give the place back.
-        background=BackgroundTask(ticket.release),
+        background=BackgroundTask(deps.ticket.release) if deps.ticket is not None else None,
     )
 
 
-async def _frames(request: Request, deps: TurnDeps, inp: TurnInput) -> AsyncIterator[str]:
+@router.post(
+    "/me/chat/turns",
+    summary="Send a message; the answer streams back as server-sent events",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"text/event-stream": {}}},
+        400: {"description": "Empty or too long a message"},
+        401: {"description": "Not signed in"},
+        403: {"description": "Not a member, an API token, no CSRF token, or chat is off for you"},
+        404: {"description": "No such conversation"},
+        409: {"description": "A turn is already running, or the conversation is closed or full"},
+        429: {"description": "Too fast, today's turns used, or Chat is busy"},
+        503: {"description": "Chat is paused or cannot run in this deployment"},
+    },
+)
+async def post_turn(
+    body: TurnRequest, request: Request, principal: PrincipalDep, _csrf: CsrfDep
+) -> StreamingResponse:
+    """Events: ``turn``, ``queue``, ``status``, ``results``, ``text``, ``done`` and ``error``.
+
+    A message that is exactly one title's name skips the model: the title is
+    shown at once, with no queue and no quota.
+    """
+    deps, inp, matched = _prepare(
+        request, principal, body.conversation_id, body.message, body.lang, match_title=True
+    )
+    if matched is not None:
+        title_id, name = matched
+        return _stream(
+            request,
+            deps,
+            run_instant(deps, inp, title_call(name), outcome="title_match", only_title=title_id),
+        )
+    return _stream(request, deps, run_turn(deps, inp))
+
+
+@router.post(
+    "/me/chat/recipes/{key}",
+    summary="Run a starter chip: a fixed search, no model and no quota",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def post_recipe(
+    key: str, body: RecipeRequest, request: Request, principal: PrincipalDep, _csrf: CsrfDep
+) -> StreamingResponse:
+    """Same events as a turn."""
+    recipe = RECIPES.get(key)
+    if recipe is None:
+        raise HTTPException(status_code=404, detail="No such starter")
+    lang = normalise_lang(body.lang or request.headers.get("accept-language"))
+    deps, inp, _ = _prepare(
+        request, principal, body.conversation_id, recipe.label(lang), lang, instant=True
+    )
+    return _stream(request, deps, run_instant(deps, inp, recipe_call(recipe), outcome="recipe"))
+
+
+@router.post(
+    "/me/chat/refine",
+    summary="Re-run a result's search with a refine chip's arguments, without the model",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+)
+async def post_refine(
+    body: RefineRequest, request: Request, principal: PrincipalDep, _csrf: CsrfDep
+) -> StreamingResponse:
+    """Only the listing tools, and only the arguments a chip can set."""
+    args = clean_refine_args(body.tool, body.args)
+    if args is None:
+        raise HTTPException(status_code=422, detail="Not a tool that can be refined")
+    lang = normalise_lang(body.lang or request.headers.get("accept-language"))
+    message = body.label.strip() or body.tool
+    deps, inp, _ = _prepare(request, principal, body.conversation_id, message, lang, instant=True)
+    call = ToolCallDone("refine", body.tool, args)
+    return _stream(request, deps, run_instant(deps, inp, call, outcome="refine"))
+
+
+async def _frames(
+    request: Request, deps: TurnDeps, source: AsyncIterator[Event]
+) -> AsyncIterator[str]:
     """The turn's events as SSE frames, with a comment when it goes quiet."""
     try:
-        async with aclosing(with_keepalive(run_turn(deps, inp))) as events:
+        async with aclosing(with_keepalive(source)) as events:
             async for event in events:
                 if event is None:
                     if await request.is_disconnected():

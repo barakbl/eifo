@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from turn_fakes import ProbedModel, StubTools, card, listing
 
+from eifo_api.chat.instant import RECIPES
 from eifo_api.chat.messages import TextDelta, ToolCallDone
 from eifo_api.chat.models.fake import FakeChatModel, Turn
 from eifo_api.chat.runtime import ChatRuntime
@@ -313,17 +314,17 @@ class TestConfig:
 
         assert before.status_code == 200
         assert before.headers["cache-control"] == "no-store"
-        notice = before.json().pop("notice")
+        body = before.json()
+        notice = body.pop("notice")
         assert notice["seen"] is False
         assert notice["key"] == "local:"
-        assert before.json() | {"notice": None} == {
-            "notice": None,
+        assert [s["key"] for s in body.pop("starters")] == list(RECIPES)
+        assert body == {
             "available": True,
             "label": "Local",
             "profile": "local",
             "turns_left": 40,
             "turns_today": 0,
-            "starters": [],
         }
         assert after.json()["turns_today"] == 1
         assert after.json()["turns_left"] == 39

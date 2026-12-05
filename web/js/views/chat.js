@@ -16,7 +16,7 @@ import {
 } from "../api.js";
 import { conversationLabel, isTurnLimit, noticeVisible, turnToItems } from "../chathistory.js";
 import { renderMessage, renderUserMessage } from "../chatrender.js";
-import { streamTurn } from "../chatstream.js";
+import { streamRecipe, streamRefine, streamTurn } from "../chatstream.js";
 import { hasFeature } from "../features.js";
 import { el, replace, stateBlock } from "../ui.js";
 
@@ -71,6 +71,9 @@ export function createChatView({ mount, app, router }) {
     }
 
     let controller = null;
+    // The instant paths (starters, refine chips) run beside a model turn; Stop
+    // ends only the model turn, leaving these to finish.
+    const instantRuns = new Set();
     let timer = null;
     let conversationId = null;
     let running = false;
@@ -97,10 +100,15 @@ export function createChatView({ mount, app, router }) {
       "aria-live": "polite",
       hidden: true,
     });
+    const starters = el("div", {
+      class: "chat__starters",
+      role: "group",
+      "aria-label": t("chat.startersLabel"),
+      dataset: { slot: "starters" },
+    });
     const empty = el("div", { class: "chat__empty" }, [
       el("p", { class: "chat__emptytitle", text: t("chat.empty") }),
-      // Ticket 10 puts the starter chips here.
-      el("div", { class: "chat__starters", dataset: { slot: "starters" } }),
+      starters,
     ]);
     const input = el("textarea", {
       class: "chat__input",
@@ -436,6 +444,8 @@ export function createChatView({ mount, app, router }) {
       return t(`chat.${kind}`);
     }
 
+    let locked = false;
+
     function lockOut(kind, extra) {
       showBanner(kind, describe(kind, extra));
       if (kind === "turnLimit") {
@@ -443,6 +453,7 @@ export function createChatView({ mount, app, router }) {
         sendButton.disabled = true;
         showBanner(kind, describe(kind), true);
       } else if (kind === "unavailable" || kind === "quota") {
+        locked = true;
         input.disabled = true;
         sendButton.disabled = true;
       }
@@ -455,14 +466,17 @@ export function createChatView({ mount, app, router }) {
           refreshHistoryAfterTurn = true;
           break;
         case "queue":
-          if (Number.isInteger(data?.position) && data.position > 0) {
+          if (!turn.instant && Number.isInteger(data?.position) && data.position > 0) {
             queueLine.textContent = t("chat.queue", { position: data.position });
             queueLine.hidden = false;
           }
           break;
         case "status":
-          queueLine.hidden = true;
-          statusLine.textContent = String(data?.label ?? "");
+          // An instant run leaves the model turn's queue and status lines alone.
+          if (!turn.instant) {
+            queueLine.hidden = true;
+            statusLine.textContent = String(data?.label ?? "");
+          }
           turn.pills.set(data?.call_id, data?.pills);
           break;
         case "results":
@@ -485,7 +499,12 @@ export function createChatView({ mount, app, router }) {
     }
 
     function paint(turn) {
-      const node = renderMessage(turn.items, { language, t, withFeedback: false });
+      const node = renderMessage(turn.items, {
+        language,
+        t,
+        withFeedback: false,
+        onRefine: refine,
+      });
       if (turn.node) turn.node.replaceWith(node);
       else thread.append(node);
       turn.node = node;
@@ -576,6 +595,83 @@ export function createChatView({ mount, app, router }) {
       }
     }
 
+    /**
+     * Run a starter or a refine chip: no model, so no queue, timer or Stop, and
+     * it never waits for a model turn that is queued or running.
+     */
+    async function runInstant(label, open, trigger = null) {
+      const hadFocusedStarter = !empty.hidden;
+      empty.hidden = true;
+      // A quota or unavailable lock explains why typing is off: keep it.
+      if (!locked) showBanner("", "");
+      // The starter the keyboard was on just disappeared: hand focus to the composer.
+      if (hadFocusedStarter && !input.disabled) input.focus();
+      const sent = renderUserMessage(label);
+      thread.append(sent);
+      reveal(sent);
+      if (trigger) trigger.disabled = true;
+
+      const own = new AbortController();
+      instantRuns.add(own);
+      const turn = { items: [], pills: new Map(), node: null, failure: null, done: false };
+      turn.instant = true;
+      let threw = false;
+      try {
+        for await (const { event, data } of open(own.signal)) handle(event, data, turn);
+      } catch {
+        threw = true;
+      } finally {
+        instantRuns.delete(own);
+      }
+      if (tornDown) return;
+      if (trigger) trigger.disabled = false;
+      // An instant path costs no quota: a failure here is only an error notice.
+      if (!locked && (threw || turn.failure || !turn.done)) showBanner("error", t("chat.error"));
+    }
+
+    function startRecipe(starter, trigger) {
+      return runInstant(
+        starter.label,
+        (signal) =>
+          streamRecipe({ key: starter.key, conversationId, lang: language, signal }),
+        trigger,
+      );
+    }
+
+    function refine(results, chip, trigger) {
+      if (!Number.isInteger(conversationId)) return null;
+      return runInstant(
+        chip.label,
+        (signal) =>
+          streamRefine({
+            conversationId,
+            tool: results.tool,
+            args: chip.args ?? {},
+            label: chip.label,
+            lang: language,
+            signal,
+          }),
+        trigger,
+      );
+    }
+
+    function showStarters(list) {
+      const items = (Array.isArray(list) ? list : []).filter(
+        (item) => item && typeof item.key === "string" && typeof item.label === "string",
+      );
+      replace(
+        starters,
+        items.map((item) =>
+          el("button", {
+            type: "button",
+            class: "chat__chip",
+            text: item.label,
+            onClick: (event) => startRecipe(item, event?.currentTarget ?? null),
+          }),
+        ),
+      );
+    }
+
     function stop() {
       controller?.abort();
     }
@@ -602,6 +698,7 @@ export function createChatView({ mount, app, router }) {
       const config = await getChatConfig({ lang: language });
       if (noticeVisible(config)) showNotice(config.notice);
       const state = configState(config);
+      showStarters(config?.starters);
       if (state !== "ready") lockOut(state, { resetAt: config?.resets_at ?? config?.reset_at });
     } catch (error) {
       showBanner("error", t("chat.error"));
@@ -611,6 +708,7 @@ export function createChatView({ mount, app, router }) {
     return () => {
       tornDown = true;
       controller?.abort();
+      for (const own of instantRuns) own.abort();
       clearInterval(timer);
       document.removeEventListener("keydown", onEscape);
       document.removeEventListener("keydown", onKeydown);

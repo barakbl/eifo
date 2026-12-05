@@ -203,6 +203,18 @@ class TestPillsAndChips:
         assert chips["Only unseen"]["skip"] == "listed"
         assert len(refine_chips("search_titles", args, "en")) <= 5
 
+    def test_a_type_chip_offers_movies_only_then_any_type(self) -> None:
+        only = {c["label"]: c["args"] for c in refine_chips("search_titles", {}, "en")}
+        assert only["Only movies"] == {"type": "movie"}
+        back = {
+            c["label"]: c["args"] for c in refine_chips("search_titles", {"type": "movie"}, "en")
+        }
+        assert "Only movies" not in back
+        assert "type" not in back["Any type"]
+        he = [c["label"] for c in refine_chips("search_titles", {}, "he")]
+        assert "רק סרטים" in he
+        assert all(c["label"] != "Only movies" for c in refine_chips("whats_new", {}, "en"))
+
     def test_chips_in_hebrew_and_for_tools_with_fewer_arguments(self) -> None:
         assert [c["label"] for c in refine_chips("whats_new", {"services": ["mine"]}, "he")] == [
             "בכל שירות"

@@ -100,17 +100,44 @@ export async function postChatTurn(
   { message, conversationId = null, lang = null, signal } = {},
   fetchImpl = globalThis.fetch,
 ) {
-  const headers = { "Content-Type": "application/json", Accept: "text/event-stream" };
-  if (csrfToken) headers[CSRF_HEADER] = csrfToken;
   const payload = { message };
   if (conversationId !== null && conversationId !== undefined) {
     payload.conversation_id = conversationId;
   }
   if (lang) payload.lang = lang;
+  return openChatStream("/me/chat/turns", payload, signal, fetchImpl);
+}
+
+/** Run a starter chip: the same stream as a turn, with no model and no quota. */
+export async function postChatRecipe(
+  { key, conversationId = null, lang = null, signal } = {},
+  fetchImpl = globalThis.fetch,
+) {
+  const payload = {};
+  if (conversationId !== null && conversationId !== undefined) {
+    payload.conversation_id = conversationId;
+  }
+  if (lang) payload.lang = lang;
+  return openChatStream(`/me/chat/recipes/${encodeURIComponent(key)}`, payload, signal, fetchImpl);
+}
+
+/** Re-run a result's call with a refine chip's arguments: no model, no quota. */
+export async function postChatRefine(
+  { conversationId, tool, args = {}, label = "", lang = null, signal } = {},
+  fetchImpl = globalThis.fetch,
+) {
+  const payload = { conversation_id: conversationId, tool, args, label };
+  if (lang) payload.lang = lang;
+  return openChatStream("/me/chat/refine", payload, signal, fetchImpl);
+}
+
+async function openChatStream(path, payload, signal, fetchImpl) {
+  const headers = { "Content-Type": "application/json", Accept: "text/event-stream" };
+  if (csrfToken) headers[CSRF_HEADER] = csrfToken;
 
   let response;
   try {
-    response = await fetchImpl(`${BASE}/me/chat/turns`, {
+    response = await fetchImpl(`${BASE}${path}`, {
       signal,
       method: "POST",
       headers,

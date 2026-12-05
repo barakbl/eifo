@@ -92,6 +92,32 @@ export function renderCards(results, language, t) {
   ]);
 }
 
+/**
+ * The refine chips under a result: each re-runs the call with edited arguments
+ * and no model. `onRefine(results, chip)` is called on a click; without it
+ * (a stored message, say) there are no chips.
+ */
+export function renderRefineChips(results, t, onRefine) {
+  const chips = (Array.isArray(results?.refine) ? results.refine : []).filter(
+    (chip) => chip && typeof chip.label === "string" && chip.label,
+  );
+  if (!chips.length || typeof onRefine !== "function") return null;
+  return el(
+    "ul",
+    { class: "chat__chips", "aria-label": t("chat.refineLabel") },
+    chips.map((chip) =>
+      el("li", {}, [
+        el("button", {
+          type: "button",
+          class: "chat__chip",
+          text: chip.label,
+          onClick: (event) => onRefine(results, chip, event?.currentTarget ?? null),
+        }),
+      ]),
+    ),
+  );
+}
+
 /** The 👍👎 slot. Ticket 12 wires the buttons; until then they are inert. */
 export function renderFeedbackSlot(t) {
   return el("div", { class: "chat__fb", dataset: { slot: "feedback" } }, [
@@ -116,7 +142,7 @@ export function renderFeedbackSlot(t) {
  * One assistant message from the items collected during a turn, in order:
  * `{type: "text", kind, text, links}` or `{type: "results", pills, ...}`.
  */
-export function renderMessage(items, { language, t, withFeedback = false }) {
+export function renderMessage(items, { language, t, withFeedback = false, onRefine = null }) {
   const known = new Set();
   for (const item of items) {
     if (item.type !== "results") continue;
@@ -128,6 +154,7 @@ export function renderMessage(items, { language, t, withFeedback = false }) {
       return el("div", { class: "chat__group" }, [
         renderPills(item.pills),
         renderCards(item, language, t),
+        renderRefineChips(item, t, onRefine),
       ]);
     }
     const body = renderText(item.text, item.links, known);

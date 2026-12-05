@@ -311,11 +311,21 @@ class OpenAICompatModel:
         strip = ThinkStripper()
         attempt = _Attempt()
         usage = Usage()
+        # With tools on offer the first attempt may turn out malformed and be retried, so its
+        # text is held until it is known good; otherwise a retry would repeat it on screen.
+        hold = bool(kwargs.get("tools"))
+        held: list[Part] = []
         async for part in self._consume(first, attempt, strip):
-            yield part
+            if hold:
+                held.append(part)
+            else:
+                yield part
         usage = _add(usage, attempt.usage)
         calls = attempt.ordered()
-        if any(c.parse() is None for c in calls):
+        if not any(c.parse() is None for c in calls):
+            for part in held:
+                yield part
+        else:
             retry = dict(kwargs)
             retry["messages"] = [*kwargs["messages"], *_correction(calls)]
             attempt = _Attempt()

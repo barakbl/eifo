@@ -186,6 +186,21 @@ def test_malformed_call_goes_back_once_and_recovers() -> None:
     }
 
 
+def test_text_of_a_retried_attempt_is_not_shown_twice() -> None:
+    text = {
+        "id": "c",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "glm",
+        "choices": [{"index": 0, "delta": {"content": "Let me look."}, "finish_reason": None}],
+    }
+    bad = [text, *load("llama_malformed_call.jsonl")]
+    good = [text, *load("llama_good_retry.jsonl")]
+    model, _ = model_with([bad, good])
+    parts, _, _ = run(model, WITH_TOOL)
+    assert [p for p in parts if isinstance(p, TextDelta)] == [TextDelta("Let me look.")]
+
+
 def test_second_malformed_call_ends_the_step_with_an_error() -> None:
     model, calls = model_with([load("llama_malformed_call.jsonl")] * 2)
     with pytest.raises(ModelOutputError):

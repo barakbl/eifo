@@ -14,20 +14,29 @@ Two endpoints, neither of them for people:
 from __future__ import annotations
 
 import hmac
+import logging
 import time
 
+import anyio
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily, Metric
 from prometheus_client.registry import Collector, CollectorRegistry
+from sqlalchemy.orm import Session
 
+from eifo_api.chat.profiles import profile_for
+from eifo_api.chat.runtime import get_runtime
 from eifo_api.deps import OptionalPrincipalDep, SessionDep, SettingsDep
 from eifo_api.metrics import PREFIX, Family
+from eifo_api.metrics import chat as chat_metrics
 from eifo_api.metrics.catalog import catalog_families
 from eifo_api.metrics.runs import run_families
 from eifo_api.metrics.traffic import runtime_registry, traffic_registry
+from eifo_core.models import FeatureToggle
 from eifo_core.types import utcnow
+
+logger = logging.getLogger("eifo.api.monitoring")
 
 router = APIRouter(tags=["monitoring"])
 
@@ -53,7 +62,12 @@ def metrics(request: Request, session: SessionDep, settings: SettingsDep) -> Res
 
     began = time.perf_counter()
     now = utcnow()
-    families = [*run_families(session, now), *catalog_families(session, settings, now)]
+    families = [
+        *run_families(session, now),
+        *catalog_families(session, settings, now),
+        *_chat_families(request, session),
+    ]
+    chat_metrics.prime(settings)
     took = Family(
         f"{PREFIX}metrics_collect_seconds",
         "gauge",
@@ -91,6 +105,29 @@ def gate(principal: OptionalPrincipalDep) -> Response:
     if not principal.is_admin or not email:
         raise HTTPException(status_code=403, detail="The dashboards are for administrators.")
     return Response(status_code=204, headers={USER_HEADER: email, "Cache-Control": "no-store"})
+
+
+def _chat_families(request: Request, session: Session) -> list[Family]:
+    """Chat's queue depth and whether its model runtime answers, read now.
+
+    The runtime figure is left out (not zero) while the chat toggle is off for
+    everyone, so a deployment that does not use chat never looks down.
+    """
+    app = request.app
+    depth = Family(f"{PREFIX}chat_queue_depth", "gauge", "Chat turns waiting for the model.")
+    up = Family(f"{PREFIX}chat_runtime_up", "gauge", "1 when the chat model runtime answers.")
+    runtime = getattr(app.state, "chat_runtime", None)
+    depth.set(runtime.queue.waiting if runtime is not None else 0)
+    toggle = session.get(FeatureToggle, "eifo-193-chat")
+    if toggle is not None and toggle.state != "off":
+        profile = profile_for(None, app.state.settings)
+        try:
+            ok = anyio.from_thread.run(get_runtime(app).available, profile)
+        except Exception:  # a probe that fails must not fail the scrape
+            logger.exception("probing the chat runtime for metrics failed")
+            ok = False
+        up.set(1 if ok else 0)
+    return [depth, up]
 
 
 def _presented(request: Request, expected: str) -> bool:

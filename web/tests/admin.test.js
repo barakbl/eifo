@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import { reviewsQuery, runsQuery } from "../js/api.js";
 import {
+  chatByEmail,
   barWidth,
   formatPercent,
   mixIsEmpty,
@@ -234,5 +235,13 @@ describe("barWidth", () => {
   it("nothing to compare against draws nothing rather than dividing by zero", () => {
     assert.equal(barWidth(10, 0), 0);
     assert.equal(barWidth(null, 46), 0);
+  });
+});
+
+describe("chatByEmail", () => {
+  it("keys the chat members by lowercase address", () => {
+    const map = chatByEmail([{ email: "A@Example.com", user_id: 4, override: 0 }]);
+    assert.equal(map.get("a@example.com").user_id, 4);
+    assert.equal(chatByEmail(null).size, 0);
   });
 });

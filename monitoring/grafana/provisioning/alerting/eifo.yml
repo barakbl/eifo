@@ -303,6 +303,202 @@
           "labels": {
             "service": "eifo"
           }
+        },
+        {
+          "uid": "eifo-chat-runtime-down",
+          "title": "ChatRuntimeDown",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "1 - min(eifo_chat_runtime_up)",
+                "instant": true
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "isPaused": true,
+          "annotations": {
+            "summary": "The chat model runtime has not answered its health check for 5 minutes."
+          },
+          "labels": {
+            "service": "eifo"
+          }
+        },
+        {
+          "uid": "eifo-chat-queue-full",
+          "title": "ChatQueueFull",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "sum(increase(eifo_chat_busy_rejections_total[10m]))",
+                "instant": true
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "isPaused": true,
+          "annotations": {
+            "summary": "Chat turned somebody away in the past 10 minutes because the line was full."
+          },
+          "labels": {
+            "service": "eifo"
+          }
+        },
+        {
+          "uid": "eifo-chat-slow",
+          "title": "ChatSlow",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "histogram_quantile(0.5, sum by (le) (rate(eifo_chat_done_seconds_bucket[15m])))",
+                "instant": true
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        15
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "15m",
+          "isPaused": true,
+          "annotations": {
+            "summary": "Chat's median time to a finished answer (plain search, the usual turn) has been over 15 seconds for 15 minutes."
+          },
+          "labels": {
+            "service": "eifo"
+          }
+        },
+        {
+          "uid": "eifo-chat-errors",
+          "title": "ChatErrors",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "sum(increase(eifo_chat_turns_total{outcome=~\"failed|model_error\"}[15m])) / sum(increase(eifo_chat_turns_total[15m]))",
+                "instant": true
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.25
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "10m",
+          "isPaused": true,
+          "annotations": {
+            "summary": "More than a quarter of chat turns in the past 15 minutes ended in an error."
+          },
+          "labels": {
+            "service": "eifo"
+          }
         }
       ]
     }

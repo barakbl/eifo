@@ -119,6 +119,17 @@ class TestTheDashboards:
             for rule in group["rules"]:
                 assert rule["isPaused"] is True, rule["title"]
 
+    def test_the_chat_alerts_exist(self) -> None:
+        titles = {
+            rule["title"]
+            for group in yaml.safe_load(RULES.read_text())["groups"]
+            for rule in group["rules"]
+        }
+        assert {"ChatRuntimeDown", "ChatQueueFull", "ChatSlow", "ChatErrors"} <= titles
+
+    def test_the_chat_dashboard_is_built(self) -> None:
+        assert (DASHBOARDS / "eifo-chat.json").is_file()
+
 
 class TestPrometheus:
     def test_it_scrapes_what_the_history_is_labelled_as(self) -> None:

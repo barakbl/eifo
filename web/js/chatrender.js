@@ -118,31 +118,61 @@ export function renderRefineChips(results, t, onRefine) {
   );
 }
 
-/** The 👍👎 slot. Ticket 12 wires the buttons; until then they are inert. */
-export function renderFeedbackSlot(t) {
-  return el("div", { class: "chat__fb", dataset: { slot: "feedback" } }, [
-    el("button", {
+/**
+ * The 👍👎 slot. `onVote(value)` (`"up"` or `"down"`) saves the vote and may
+ * reject; without it the buttons stay inert. The chosen button is marked with
+ * `aria-pressed`, a failed save puts the buttons back.
+ */
+export function renderFeedbackSlot(t, onVote = null) {
+  const buttons = new Map();
+  const slot = el("div", { class: "chat__fb", dataset: { slot: "feedback" } });
+  const failed = el("span", { class: "chat__fberror", role: "status" });
+  for (const [value, emoji, label] of [
+    ["up", "👍", t("chat.thumbsUp")],
+    ["down", "👎", t("chat.thumbsDown")],
+  ]) {
+    const button = el("button", {
       type: "button",
       class: "chat__fbbtn",
-      disabled: true,
-      "aria-label": t("chat.thumbsUp"),
-      text: "👍",
-    }),
-    el("button", {
-      type: "button",
-      class: "chat__fbbtn",
-      disabled: true,
-      "aria-label": t("chat.thumbsDown"),
-      text: "👎",
-    }),
-  ]);
+      disabled: !onVote,
+      "aria-pressed": "false",
+      "aria-label": label,
+      text: emoji,
+    });
+    buttons.set(value, button);
+    slot.append(button);
+    if (!onVote) continue;
+    button.addEventListener("click", async () => {
+      failed.textContent = "";
+      delete slot.dataset.error;
+      const before = new Map([...buttons].map(([v, b]) => [v, b.getAttribute("aria-pressed")]));
+      for (const [v, b] of buttons) {
+        b.setAttribute("aria-pressed", v === value ? "true" : "false");
+        b.disabled = true;
+      }
+      try {
+        await onVote(value);
+      } catch {
+        for (const [v, b] of buttons) b.setAttribute("aria-pressed", before.get(v));
+        slot.dataset.error = "true";
+        failed.textContent = t("chat.feedbackFailed");
+      } finally {
+        for (const b of buttons.values()) b.disabled = false;
+      }
+    });
+  }
+  slot.append(failed);
+  return slot;
 }
 
 /**
  * One assistant message from the items collected during a turn, in order:
  * `{type: "text", kind, text, links}` or `{type: "results", pills, ...}`.
  */
-export function renderMessage(items, { language, t, withFeedback = false, onRefine = null }) {
+export function renderMessage(
+  items,
+  { language, t, withFeedback = false, onRefine = null, onVote = null },
+) {
   const known = new Set();
   for (const item of items) {
     if (item.type !== "results") continue;
@@ -165,7 +195,7 @@ export function renderMessage(items, { language, t, withFeedback = false, onRefi
 
   return el("article", { class: "chat__msg chat__msg--assistant" }, [
     ...parts,
-    withFeedback ? renderFeedbackSlot(t) : null,
+    withFeedback ? renderFeedbackSlot(t, onVote) : null,
   ]);
 }
 

@@ -793,6 +793,109 @@ def enrichment() -> Dashboard:
     )
 
 
+def chat() -> Dashboard:
+    done = "eifo_chat_done_seconds_bucket"
+    first = "eifo_chat_first_cards_seconds_bucket"
+
+    def quantile(q: str, bucket: str) -> str:
+        return f"histogram_quantile({q}, sum by (le, profile) (rate({bucket}[$__rate_interval])))"
+
+    return Dashboard(
+        "eifo-chat",
+        "Eifo · Chat",
+        "The chat assistant: is the model up, how busy the line is, how fast it answers.",
+        [
+            stat(
+                "Model runtime",
+                "min(eifo_chat_runtime_up)",
+                thresholds=[(RED, None), (GREEN, 1)],
+                no_value="not in use",
+                description="1 when the chat model runtime answers its health check.",
+            ),
+            stat(
+                "Waiting in line",
+                "max(eifo_chat_queue_depth)",
+                thresholds=[(GREEN, None), (ORANGE, 3), (RED, 5)],
+                description="Turns waiting for the model right now.",
+            ),
+            stat(
+                "Turned away today",
+                grew("eifo_chat_busy_rejections_total", "1d"),
+                thresholds=[(GREEN, None), (ORANGE, 1)],
+                description="Messages refused because the line was full.",
+            ),
+            stat(
+                "Turns today",
+                grew("eifo_chat_turns_total", "1d"),
+                description="Turns that ended in the past day, whatever the outcome.",
+            ),
+            stat(
+                "Median answer, 1h",
+                f"histogram_quantile(0.5, sum by (le) (rate({done}[1h])))",
+                unit="s",
+                thresholds=[(GREEN, None), (ORANGE, 8), (RED, 15)],
+                no_value="none",
+            ),
+            stat(
+                "Failed, 1h",
+                'sum(increase(eifo_chat_turns_total{outcome=~"failed|model_error"}[1h]))'
+                " / sum(increase(eifo_chat_turns_total[1h]))",
+                unit="percentunit",
+                decimals=1,
+                thresholds=[(GREEN, None), (ORANGE, 0.1), (RED, 0.25)],
+                no_value="none",
+            ),
+            series(
+                "Turns per day, by outcome",
+                [Target(grew("eifo_chat_turns_total", "1d", "outcome") + " > 0", "{{outcome}}")],
+                bars=True,
+                stacked=True,
+                width=24,
+                description="Each point is the previous 24 hours.",
+            ),
+            series(
+                "First cards",
+                [
+                    Target(quantile("0.5", first), "median {{profile}}"),
+                    Target(quantile("0.95", first), "95% {{profile}}"),
+                ],
+                unit="s",
+                description="From the model starting a turn to the first result cards.",
+            ),
+            series(
+                "Whole answer",
+                [
+                    Target(quantile("0.5", done), "median {{profile}}"),
+                    Target(quantile("0.95", done), "95% {{profile}}"),
+                ],
+                unit="s",
+            ),
+            series(
+                "Queue and refusals",
+                [
+                    Target("max(eifo_chat_queue_depth)", "waiting"),
+                    Target(
+                        "sum(increase(eifo_chat_busy_rejections_total[$__rate_interval]))",
+                        "turned away",
+                    ),
+                ],
+            ),
+            series(
+                "Tokens per second",
+                [
+                    Target(
+                        "histogram_quantile(0.5, sum by (le, profile) "
+                        "(rate(eifo_chat_tokens_per_second_bucket[$__rate_interval])))",
+                        "median {{profile}}",
+                    )
+                ],
+                description="How fast the model writes during a turn.",
+            ),
+        ],
+        time_from="now-24h",
+    )
+
+
 def traffic() -> Dashboard:
     # The site's own traffic: not files, and not the monitoring stack asking
     # for metrics or checking a Grafana visitor at the gate.
@@ -1163,6 +1266,39 @@ RULES = [
         "The server has less than 10% of its memory available, and no swap.",
         wait="15m",
     ),
+    Rule(
+        "eifo-chat-runtime-down",
+        "ChatRuntimeDown",
+        "1 - min(eifo_chat_runtime_up)",
+        0,
+        "The chat model runtime has not answered its health check for 5 minutes.",
+        wait="5m",
+    ),
+    Rule(
+        "eifo-chat-queue-full",
+        "ChatQueueFull",
+        "sum(increase(eifo_chat_busy_rejections_total[10m]))",
+        0,
+        "Chat turned somebody away in the past 10 minutes because the line was full.",
+    ),
+    Rule(
+        "eifo-chat-slow",
+        "ChatSlow",
+        "histogram_quantile(0.5, sum by (le) (rate(eifo_chat_done_seconds_bucket[15m])))",
+        15,
+        "Chat's median time to a finished answer (plain search, the usual turn) has been "
+        "over 15 seconds for 15 minutes.",
+        wait="15m",
+    ),
+    Rule(
+        "eifo-chat-errors",
+        "ChatErrors",
+        'sum(increase(eifo_chat_turns_total{outcome=~"failed|model_error"}[15m]))'
+        " / sum(increase(eifo_chat_turns_total[15m]))",
+        0.25,
+        "More than a quarter of chat turns in the past 15 minutes ended in an error.",
+        wait="10m",
+    ),
 ]
 
 
@@ -1196,7 +1332,7 @@ def outputs() -> dict[Path, str]:
             dashboard.json(), indent=2, ensure_ascii=False
         )
         + "\n"
-        for dashboard in (plugins(), enrichment(), traffic(), server())
+        for dashboard in (plugins(), enrichment(), traffic(), chat(), server())
     }
     files[ALERTING] = rules_file()
     return files

@@ -26,6 +26,7 @@ from eifo_api.remote_mcp import mount_remote_mcp
 from eifo_api.routers import (
     additions,
     admin,
+    admin_chat,
     auth,
     catalog,
     chat,
@@ -207,6 +208,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(me.router, prefix=API_PREFIX)
     app.include_router(chat.router, prefix=API_PREFIX)
+    app.include_router(admin_chat.router, prefix=API_PREFIX)
     app.include_router(additions.router, prefix=API_PREFIX)
     app.include_router(connect.router, prefix=API_PREFIX)
     app.include_router(admin.router, prefix=API_PREFIX)

@@ -36,8 +36,11 @@ class Element {
   setAttribute(key, value) {
     this.attrs[key] = value;
   }
-  addEventListener(type, listener) {
-    this.listeners[type] = listener;
+  addEventListener(type, handler) {
+    this.listeners = { ...this.listeners, [type]: handler };
+  }
+  getAttribute(key) {
+    return this.attrs[key] ?? null;
   }
   append(...nodes) {
     this.children.push(...nodes);
@@ -199,6 +202,40 @@ describe("renderMessage", () => {
     assert.match(node.textContent, /<b>Hi<\/b>/);
     assert.match(node.textContent, /Comedy/);
     assert.ok(slot);
+  });
+});
+
+describe("renderFeedbackSlot", () => {
+  const buttons = (slot) => slot.children.slice(0, 2);
+
+  it("is inert without a vote handler", () => {
+    const slot = chat.renderFeedbackSlot(t);
+    assert.ok(buttons(slot).every((b) => b.attrs.disabled === ""));
+  });
+
+  it("sends the vote, marks the chosen button and re-enables both", async () => {
+    const votes = [];
+    const slot = chat.renderFeedbackSlot(t, async (value) => votes.push(value));
+    const [up, down] = buttons(slot);
+    await up.listeners.click();
+    assert.deepEqual(votes, ["up"]);
+    assert.equal(up.attrs["aria-pressed"], "true");
+    assert.equal(down.attrs["aria-pressed"], "false");
+    assert.ok(!up.disabled && !down.disabled);
+    await down.listeners.click();
+    assert.equal(down.attrs["aria-pressed"], "true");
+    assert.equal(up.attrs["aria-pressed"], "false");
+  });
+
+  it("puts the buttons back when saving fails", async () => {
+    const slot = chat.renderFeedbackSlot(t, async () => {
+      throw new Error("offline");
+    });
+    const [up] = buttons(slot);
+    await up.listeners.click();
+    assert.equal(up.attrs["aria-pressed"], "false");
+    assert.equal(slot.dataset.error, "true");
+    assert.equal(slot.children[2].textContent, t("chat.feedbackFailed"));
   });
 });
 

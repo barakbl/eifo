@@ -12,15 +12,18 @@
  */
 
 import {
+  getAdminChatOverview,
   getAdminStats,
   getRun,
   inviteMember,
+  listAdminChatMembers,
   listAdminSources,
   listMembers,
   listAdditions,
   listRuns,
   removeAddition,
   removeMember,
+  setChatQuota,
   setMemberRole,
   setSourceEnabled,
 } from "../api.js";
@@ -37,6 +40,7 @@ const TABS = [
   { key: "review", label: "manage.tab.review" },
   { key: "members", label: "manage.tab.members" },
   { key: "additions", label: "manage.tab.additions" },
+  { key: "chat", label: "manage.tab.chat" },
 ];
 
 export function createManageView({ mount, app, router }) {
@@ -80,6 +84,7 @@ export function createManageView({ mount, app, router }) {
     if (tab.key === "review") return review.mount(panel, params);
     if (tab.key === "runs") return runsPanel(panel, { t, app, params, router });
     if (tab.key === "members") return membersPanel(panel, { t, user });
+    if (tab.key === "chat") return chatPanel(panel, { t });
     if (tab.key === "additions") return additionsPanel(panel, { t, app });
     return overviewPanel(panel, { t, app });
   };
@@ -721,12 +726,25 @@ async function membersPanel(panel, { t, user }) {
 
   const problem = el("p", { class: "form__problem", role: "alert" });
   const table = el("div", { class: "members" });
+  let chat = new Map();
+
+  /* The chat quota of each member, by address. Chat switched off answers 404,
+   * and then there is simply no control. */
+  async function loadChat() {
+    try {
+      chat = chatByEmail(await listAdminChatMembers());
+    } catch {
+      chat = new Map();
+    }
+  }
 
   const draw = (current) => {
     replace(
       table,
       current.length
-        ? current.map((row) => memberRow(row, { t, user, refresh, problem }))
+        ? current.map((row) =>
+            memberRow(row, { t, user, refresh, problem, chat: chat.get(row.email) }),
+          )
         : el("p", { class: "state__body", text: t("members.none") }),
     );
   };
@@ -734,12 +752,14 @@ async function membersPanel(panel, { t, user }) {
   async function refresh() {
     problem.textContent = "";
     try {
-      draw(await listMembers());
+      const [current] = await Promise.all([listMembers(), loadChat()]);
+      draw(current);
     } catch (error) {
       problem.textContent = error?.detail || t("error.body");
     }
   }
 
+  await loadChat();
   draw(rows);
   replace(panel, [
     el("h2", { class: "section__heading", text: t("members.title") }),
@@ -790,7 +810,7 @@ function inviteForm({ t, refresh, problem }) {
  * Two rows carry no buttons: one named in the configuration file, which this
  * page cannot change, and your own, because removing yourself from the list you
  * are reading is a way to lose an instance rather than a feature. */
-function memberRow(row, { t, user, refresh, problem }) {
+function memberRow(row, { t, user, refresh, problem, chat = null }) {
   const isSelf = row.email === (user?.email ?? "").toLowerCase();
   const act = async (run) => {
     problem.textContent = "";
@@ -827,7 +847,137 @@ function memberRow(row, { t, user, refresh, problem }) {
               onClick: () => act(() => removeMember(row.email)),
             }),
           ]),
+    chat && !isSelf ? quotaControl(chat, { t, act, email: row.email, problem }) : null,
   ]);
+}
+
+/** Chat members keyed by lowercase address. */
+export function chatByEmail(list) {
+  return new Map((list ?? []).map((entry) => [String(entry.email).toLowerCase(), entry]));
+}
+
+/* The daily chat turns of one member: a number, "block" (0) or back to the default. */
+function quotaControl(chat, { t, act, email, problem }) {
+  const who = { email };
+  const input = el("input", {
+    class: "input input--narrow",
+    type: "number",
+    min: "0",
+    step: "1",
+    value: chat.override ?? "",
+    placeholder: String(chat.quota),
+    "aria-label": t("chatadmin.quotaInput", who),
+  });
+  const save = (quota) => act(() => setChatQuota(chat.user_id, quota));
+  return el("span", { class: "members__chat" }, [
+    el("span", {
+      class: `members__note${chat.quota === 0 ? " members__note--blocked" : ""}`,
+      text:
+        chat.quota === 0
+          ? t("chatadmin.blocked")
+          : t("chatadmin.quota", { used: chat.turns_today, quota: chat.quota }),
+    }),
+    input,
+    el("button", {
+      class: "button button--quiet",
+      type: "button",
+      text: t("chatadmin.save"),
+      "aria-label": `${t("chatadmin.save")}: ${email}`,
+      onClick: () => {
+        const value = Number.parseInt(input.value, 10);
+        if (Number.isInteger(value) && value >= 0) {
+          problem.textContent = "";
+          save(value);
+        } else {
+          problem.textContent = t("chatadmin.quotaInvalid");
+        }
+      },
+    }),
+    el("button", {
+      class: "button button--quiet",
+      type: "button",
+      text: t("chatadmin.block"),
+      "aria-label": `${t("chatadmin.block")}: ${email}`,
+      onClick: () => save(0),
+    }),
+    el("button", {
+      class: "button button--quiet",
+      type: "button",
+      text: t("chatadmin.reset"),
+      "aria-label": `${t("chatadmin.reset")}: ${email}`,
+      onClick: () => save(null),
+    }),
+  ]);
+}
+
+/* Chat in numbers: how turns end, how fast, the line, the model, 👍. Aggregates
+ * only; the server has no route that returns what anybody wrote. */
+async function chatPanel(panel, { t }) {
+  let overview;
+  try {
+    overview = await getAdminChatOverview();
+  } catch (error) {
+    replace(
+      panel,
+      stateBlock({
+        title: error?.status === 404 ? t("chatadmin.off") : t("error.title"),
+        body: error?.status === 404 ? "" : error?.detail || t("error.body"),
+      }),
+    );
+    return null;
+  }
+  const seconds = (value) => (value === null || value === undefined ? "–" : `${value.toFixed(1)} s`);
+  const pair = (spread) => `${seconds(spread.p50)} / ${seconds(spread.p95)}`;
+  const tile = (label, value) =>
+    el("div", { class: "stat" }, [
+      el("div", { class: "stat__value", text: String(value) }),
+      el("div", { class: "stat__label", text: label }),
+    ]);
+  const rate = overview.feedback.up_rate;
+  const outcomes = [...new Set(overview.per_day.flatMap((day) => Object.keys(day.outcomes)))].sort();
+
+  replace(panel, [
+    el("h2", { class: "section__heading", text: t("chatadmin.title") }),
+    el("p", { class: "state__body", text: t("chatadmin.explain") }),
+    el("div", { class: "stats" }, [
+      tile(
+        t("chatadmin.profile"),
+        `${overview.profile_label} · ${overview.runtime_up ? t("chatadmin.runtimeUp") : t("chatadmin.runtimeDown")}`,
+      ),
+      tile(t("chatadmin.queue"), `${overview.queue_running} / ${overview.queue_waiting}`),
+      tile(t("chatadmin.busy"), overview.busy_rejections_since_restart),
+      tile(t("chatadmin.turns"), overview.turns),
+      tile(t("chatadmin.firstCards"), pair(overview.first_cards_seconds)),
+      tile(t("chatadmin.done"), pair(overview.done_seconds)),
+      tile(t("chatadmin.queued"), pair(overview.queue_wait_seconds)),
+      tile(
+        t("chatadmin.thumbs"),
+        rate === null ? "–" : `${Math.round(rate * 100)}% (${overview.feedback.up}/${overview.feedback.up + overview.feedback.down})`,
+      ),
+    ]),
+    el("h3", { class: "section__heading", text: t("chatadmin.perDay") }),
+    overview.per_day.length
+      ? el("div", { class: "table-scroll" }, el("table", { class: "sources" }, [
+          el("thead", {}, [
+            el("tr", {}, [
+              el("th", { text: t("chatadmin.day") }),
+              ...outcomes.map((outcome) => el("th", { text: outcome })),
+            ]),
+          ]),
+          el(
+            "tbody",
+            {},
+            [...overview.per_day].reverse().map((day) =>
+              el("tr", {}, [
+                el("td", { text: day.day }),
+                ...outcomes.map((outcome) => el("td", { text: String(day.outcomes[outcome] ?? 0) })),
+              ]),
+            ),
+          ),
+        ]))
+      : el("p", { class: "state__body", text: t("chatadmin.none") }),
+  ]);
+  return null;
 }
 
 /* Films members added by hand, newest first.

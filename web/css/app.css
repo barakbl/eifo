@@ -4033,12 +4033,28 @@ input {
   justify-content: flex-end;
 }
 
+.chat__fberror {
+  color: var(--danger);
+  font-size: 0.85em;
+  margin-inline-start: 0.5em;
+}
+
 .chat__fbbtn {
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: transparent;
   opacity: 0.6;
+  cursor: pointer;
+}
+
+.chat__fbbtn:disabled {
+  cursor: default;
+}
+
+.chat__fbbtn[aria-pressed="true"] {
+  opacity: 1;
+  border-color: var(--accent, currentColor);
 }
 
 .chat__live p {
@@ -4311,4 +4327,19 @@ input {
       transition: none;
     }
   }
+}
+
+.members__chat {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.members__note--blocked {
+  color: var(--danger, #c0392b);
+}
+
+.input--narrow {
+  width: 6rem;
 }

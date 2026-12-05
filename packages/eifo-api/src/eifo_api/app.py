@@ -11,6 +11,7 @@ from fastapi import Depends, FastAPI
 
 from eifo_api import __version__
 from eifo_api.caching import CatalogCacheMiddleware
+from eifo_api.chat.profiles import startup_check
 from eifo_api.deps import require_membership
 from eifo_api.errors import install_error_handlers
 from eifo_api.logging_privacy import install_log_filters
@@ -121,6 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=_lifespan,
     )
 
+    startup_check(settings)
     engine = create_engine_from_settings(settings)
     app.state.settings = settings
     app.state.engine = engine

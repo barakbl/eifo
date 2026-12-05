@@ -270,6 +270,59 @@ class ScheduleConfig(BaseModel):
         return data
 
 
+class ChatCapabilities(BaseModel):
+    """What a chat model may be asked to do."""
+
+    #: May the model write the explanation step. Off for the free local model.
+    advice: bool = False
+    #: How many model steps one turn may take.
+    max_steps: int = Field(default=2, ge=1)
+
+
+class ChatPrice(BaseModel):
+    """Micro-dollars per million tokens, per kind of token. All zero is free."""
+
+    input: int = Field(default=0, ge=0)
+    cached_read: int = Field(default=0, ge=0)
+    cache_write: int = Field(default=0, ge=0)
+    output: int = Field(default=0, ge=0)
+
+
+class ChatProfile(BaseModel):
+    """One chat model: which adapter talks to it, where, and what it may do."""
+
+    adapter: str = "openai"
+    model: str = ""
+    base_url: str = ""
+    #: The *name* of the secret in ``EIFO_CHAT__KEYS__<NAME>``, never the secret
+    #: itself. Unset means the profile's own key in ``profiles``.
+    key: str | None = None
+    #: Whether the profile needs a key to count as configured. Local models do not.
+    requires_key: bool = False
+    label: str = ""
+    price: ChatPrice = Field(default_factory=ChatPrice)
+    #: Passed through to the adapter untouched, e.g. ``chat_template_kwargs``.
+    extra: dict[str, Any] = Field(default_factory=dict)
+    capabilities: ChatCapabilities = Field(default_factory=ChatCapabilities)
+
+
+def _default_chat_profiles() -> dict[str, ChatProfile]:
+    return {"local": ChatProfile(label="Local")}
+
+
+class ChatConfig(BaseModel):
+    """``[chat]``: the models the assistant can use. Keys come only from the environment."""
+
+    active: str = "local"
+    profiles: dict[str, ChatProfile] = Field(default_factory=_default_chat_profiles)
+
+    @model_validator(mode="after")
+    def _active_exists(self) -> ChatConfig:
+        if self.active not in self.profiles:
+            raise ValueError(f"chat.active {self.active!r} is not one of chat.profiles")
+        return self
+
+
 class Settings(BaseSettings):
     """Runtime configuration for both services."""
 
@@ -402,6 +455,7 @@ class Settings(BaseSettings):
     enrich: EnrichConfig = Field(default_factory=EnrichConfig)
     seret: SeretConfig = Field(default_factory=SeretConfig)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
+    chat: ChatConfig = Field(default_factory=ChatConfig)
 
     @classmethod
     def settings_customise_sources(

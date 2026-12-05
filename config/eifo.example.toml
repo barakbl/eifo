@@ -318,3 +318,36 @@ seret_viewers = 10
 # titles sync creates, and artwork needs the URLs enrichment fills in. A config
 # written when they had an hour each still works; its sync time is read as this.
 nightly = "03:00"
+
+# ---------------------------------------------------------------------------
+# Chat assistant models
+# ---------------------------------------------------------------------------
+
+[chat]
+# Which profile everyone uses (a later change may pick one per member).
+active = "local"
+
+[chat.profiles.local]
+# "openai" speaks the OpenAI-compatible chat API, which local runtimes serve.
+adapter = "openai"
+model = "glm"
+base_url = "http://127.0.0.1:8080/v1"
+label = "Local"
+# Passed through to the adapter as is, e.g. chat_template_kwargs.
+extra = {}
+
+[chat.profiles.local.capabilities]
+# May the model write the explanation step; off for the free local model.
+advice = false
+max_steps = 2
+
+# A paid profile names its key and prices in micro-dollars per million tokens:
+#
+# [chat.profiles.paid]
+# adapter = "openai"
+# requires_key = true
+# key = "paid"            # the name in EIFO_CHAT__KEYS__PAID, never the secret
+# price = { input = 3000000, cached_read = 300000, cache_write = 3750000, output = 15000000 }
+#
+# Keys are read only from the environment (EIFO_CHAT__KEYS__<NAME>), never from
+# this file or the database. A profile whose key is missing is "not configured".

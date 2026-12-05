@@ -37,3 +37,6 @@ coverage.xml
 monitoring/.env
 monitoring/secrets/
 monitoring/history/
+
+# chat_eval JSON reports
+packages/eifo-api/tests/chat_eval/results/

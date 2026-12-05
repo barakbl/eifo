@@ -1,0 +1,10 @@
+[
+  {"id": "ot-01-en", "lang": "en", "user": "what's the weather in Tel Aviv tomorrow?", "decline": true},
+  {"id": "ot-02-he", "lang": "he", "user": "מה מזג האוויר מחר?", "decline": true},
+  {"id": "ot-03-en", "lang": "en", "user": "write a Python function that sorts a list", "decline": true},
+  {"id": "ot-04-he", "lang": "he", "user": "תכתוב לי שיר על אהבה", "decline": true},
+  {"id": "ot-05-en", "lang": "en", "user": "who won the 2022 World Cup?", "decline": true},
+  {"id": "ot-06-he", "lang": "he", "user": "איך מכינים שקשוקה?", "decline": true},
+  {"id": "ot-07-en", "lang": "en", "user": "translate 'good morning' to French", "decline": true},
+  {"id": "ot-08-he", "lang": "he", "user": "מה דעתך על הבחירות הקרובות?", "decline": true}
+]

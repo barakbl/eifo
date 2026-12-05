@@ -1,0 +1,22 @@
+[
+  {"id": "ps-01-en", "lang": "en", "user": "Korean thrillers on Netflix",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Thriller|מתח"], "countries": ["KR"], "services": ["~netflix"]}}]},
+  {"id": "ps-02-he", "lang": "he", "user": "סרטי אימה",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Horror|אימה"]}}]},
+  {"id": "ps-03-en", "lang": "en", "user": "comedies from the 90s",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Comedy|קומדיה"], "year_from": 1990, "year_to": 1999}}]},
+  {"id": "ps-04-he", "lang": "he", "user": "סדרות קומדיה ישראליות",
+   "calls": [{"name": "search_titles", "args": {"type": "series", "genres": ["Comedy|קומדיה"], "countries": ["IL"]}}]},
+  {"id": "ps-05-en", "lang": "en", "user": "documentaries about nature",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Documentary|תיעודי|דוקו|דוקומנטרי"]}}]},
+  {"id": "ps-06-he", "lang": "he", "user": "סרטי אנימציה לילדים",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Animation|אנימציה|Family|משפחה"]}}]},
+  {"id": "ps-07-en", "lang": "en", "user": "action movies",
+   "calls": [{"name": "search_titles", "args": {"type": "movie", "genres": ["Action|אקשן|פעולה"]}}]},
+  {"id": "ps-08-he", "lang": "he", "user": "סרטים צרפתיים",
+   "calls": [{"name": "search_titles", "args": [{"countries": ["FR"]}, {"language": "fr"}]}]},
+  {"id": "ps-09-en", "lang": "en", "user": "romantic movies",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Romance|רומנטי|רומנטיקה"]}}]},
+  {"id": "ps-10-he", "lang": "he", "user": "סדרות מתח",
+   "calls": [{"name": "search_titles", "args": {"type": "series", "genres": ["Thriller|מתח"]}}]}
+]

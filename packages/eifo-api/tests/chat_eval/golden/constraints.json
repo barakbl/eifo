@@ -1,0 +1,22 @@
+[
+  {"id": "co-01-en", "lang": "en", "user": "a comedy under 90 minutes with a score above 70",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Comedy|קומדיה"], "max_minutes": 90, "min_score": 70}}]},
+  {"id": "co-02-he", "lang": "he", "user": "סרט קצר, מתחת לשעה וחצי",
+   "calls": [{"name": "search_titles", "args": {"max_minutes": 90}}]},
+  {"id": "co-03-en", "lang": "en", "user": "thrillers from 2015 to 2020",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Thriller|מתח"], "year_from": 2015, "year_to": 2020}}]},
+  {"id": "co-04-he", "lang": "he", "user": "דרמות עם ציון מעל 80",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Drama|דרמה"], "min_score": 80}}]},
+  {"id": "co-05-en", "lang": "en", "user": "Hebrew-language series",
+   "calls": [{"name": "search_titles", "args": {"type": "series", "language": "he"}}]},
+  {"id": "co-06-he", "lang": "he", "user": "סרטים שיצאו אחרי 2022",
+   "calls": [{"name": "search_titles", "args": {"year_from": 2022}}]},
+  {"id": "co-07-en", "lang": "en", "user": "movies that left Netflix",
+   "calls": [{"name": "search_titles", "args": {"availability": "gone", "services": ["~netflix"]}}]},
+  {"id": "co-08-he", "lang": "he", "user": "סרטים ישראליים",
+   "calls": [{"name": "search_titles", "args": {"countries": ["IL"]}}]},
+  {"id": "co-09-en", "lang": "en", "user": "highest rated sci-fi, best score first",
+   "calls": [{"name": "search_titles", "args": {"genres": ["Science Fiction|Sci-Fi|מדע בדיוני|בדיוני"], "sort": "score|best"}}]},
+  {"id": "co-10-he", "lang": "he", "user": "אנימה יפנית",
+   "calls": [{"name": "search_titles", "args": [{"countries": ["JP"]}, {"language": "ja"}]}]}
+]

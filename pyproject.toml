@@ -114,6 +114,7 @@ testpaths = [
 addopts = "-q --strict-markers --strict-config"
 markers = [
     "slow: long-running tests; run nightly in CI, not per-PR",
+    "eval: needs a live model; never run in CI (chat_eval, run with -m eval)",
 ]
 filterwarnings = ["error"]
 

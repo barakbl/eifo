@@ -11,7 +11,7 @@ import {
   setCsrfToken,
 } from "./api.js";
 import { accountMenu } from "./account.js";
-import { loadFeatures } from "./features.js";
+import { hasFeature, loadFeatures } from "./features.js";
 import { DEFAULT_LANGUAGE, directionOf, isSupported, translator } from "./i18n.js";
 import { createItemStore } from "./items.js";
 import { buildHash, createRouter, pageTabs, parseHash } from "./router.js";
@@ -22,6 +22,7 @@ import { el, wallCopy, replace, stateBlock } from "./ui.js";
 import { createHomeView } from "./views/home.js";
 import { createConnectView } from "./views/connect.js";
 import { createManageView } from "./views/manage.js";
+import { createChatView } from "./views/chat.js";
 import { createForYouView } from "./views/foryou.js";
 import { createMyListView } from "./views/mylist.js";
 import { createPersonView } from "./views/person.js";
@@ -130,7 +131,7 @@ function buildTabs({ t, user }) {
     el(
       "div",
       { class: "pages__row shell" },
-      pageTabs({ signedIn: Boolean(user) }).map((tab) =>
+      pageTabs({ signedIn: Boolean(user), chat: hasFeature("eifo-193-chat") }).map((tab) =>
         el("a", {
           class: "pages__link",
           href: buildHash(tab.route),
@@ -377,6 +378,7 @@ async function start() {
       people: (route) => person(route),
       me: (route) => mylist(route),
       "for-you": (route) => forYou(route),
+      chat: (route) => chat(route),
       settings: (route) => settings(route),
       manage: (route) => manage(route),
       connect: (route) => connect(route),
@@ -406,6 +408,7 @@ async function start() {
   const title = createTitleView({ mount: main, app, router, items });
   const mylist = createMyListView({ mount: main, app, router, items });
   const forYou = createForYouView({ mount: main, app, router, items });
+  const chat = createChatView({ mount: main, app, router });
   const settings = createSettingsView({ mount: main, app, router, onSignedOut: () => signOut(router) });
   const connect = createConnectView({ mount: main, app });
   const person = createPersonView({ mount: main, app, router });
@@ -413,11 +416,13 @@ async function start() {
   const whatsNew = createWhatsNewView({ mount: main, app, router, items });
   const stats = createStatsView({ mount: main, app, router });
 
+  // The tabs depend on the toggles, so wait for them (loadFeatures never rejects).
   const [context, sources, meta, user] = await Promise.all([
     getAuthContext().catch(() => null),
     listSources().catch(() => []),
     getMeta().catch(() => null),
     getMe().catch(() => null),
+    loadFeatures(),
   ]);
   // From the ungated endpoint, falling back to /meta. On a members-only
   // instance /meta answers 401 to a stranger, and taking the sign-in buttons

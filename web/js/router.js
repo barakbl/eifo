@@ -27,14 +27,16 @@ export function parseHash(hash = "") {
  * translation key.
  *
  * "For you" only for a member - there is nobody to pick for otherwise, and a
- * tab that answers "sign in" is a door painted on a wall.
+ * tab that answers "sign in" is a door painted on a wall. "Chat" needs both a
+ * member and its feature toggle.
  */
-export function pageTabs({ signedIn = false } = {}) {
+export function pageTabs({ signedIn = false, chat = false } = {}) {
   return [
     { route: "home", label: "nav.search" },
     signedIn ? { route: "for-you", label: "forYou.title" } : null,
     { route: "new", label: "filters.whatsNew" },
     { route: "stats", label: "filters.stats" },
+    signedIn && chat ? { route: "chat", label: "chat.title" } : null,
   ].filter(Boolean);
 }
 

@@ -15,6 +15,7 @@ from typing import Any, ClassVar
 
 from sqlalchemy import (
     CheckConstraint,
+    Date,
     Enum,
     ForeignKey,
     Index,
@@ -669,6 +670,18 @@ class User(Base):
     created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
     last_login_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
 
+    #: Daily chat turns this member may take: null means the default, 0 blocks.
+    chat_quota_override: Mapped[int | None] = mapped_column(Integer)
+
+    chat_conversations: Mapped[list[ChatConversation]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    chat_usage_days: Mapped[list[ChatUsageDay]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     api_tokens: Mapped[list[ApiToken]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
@@ -1042,6 +1055,95 @@ class FeatureToggleHistory(Base):
     from_state: Mapped[str | None] = mapped_column(String(16))
     to_state: Mapped[str] = mapped_column(String(16))
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
+
+
+class ChatConversation(Base):
+    """One member's conversation with the assistant.
+
+    Private to its member and deleted 30 days after its last turn, or with the
+    account. ``locked`` stops further turns without deleting anything.
+    """
+
+    __tablename__ = "chat_conversations"
+    __table_args__ = (
+        Index("ix_chat_conversations_user_last_turn", "user_id", "last_turn_at"),
+        Index("ix_chat_conversations_last_turn", "last_turn_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+    last_turn_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+    title: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    locked: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+    user: Mapped[User] = relationship(back_populates="chat_conversations")
+    turns: Mapped[list[ChatTurn]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="ChatTurn.id",
+    )
+
+    def __repr__(self) -> str:
+        return f"<ChatConversation {self.id} user={self.user_id}>"
+
+
+class ChatTurn(Base):
+    """One message and its reply, with what it cost and how long it took."""
+
+    __tablename__ = "chat_turns"
+    __table_args__ = (
+        Index("ix_chat_turns_conversation", "conversation_id"),
+        Index("ix_chat_turns_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("chat_conversations.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    created_at: Mapped[dt.datetime] = mapped_column(default=utcnow)
+
+    message: Mapped[str] = mapped_column(Text, default="", server_default="")
+    reply: Mapped[str] = mapped_column(Text, default="", server_default="")
+    #: Tool names and their arguments, in call order.
+    tool_calls: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    #: Title ids the reply put in front of the member.
+    result_ids: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    outcome: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    profile_key: Mapped[str] = mapped_column(String(64), default="", server_default="")
+
+    ms_first_cards: Mapped[int | None] = mapped_column(Integer)
+    ms_done: Mapped[int | None] = mapped_column(Integer)
+    ms_queued: Mapped[int | None] = mapped_column(Integer)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cached_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cost_micro_usd: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    feedback: Mapped[str | None] = mapped_column(String(16))
+
+    conversation: Mapped[ChatConversation] = relationship(back_populates="turns")
+
+    def __repr__(self) -> str:
+        return f"<ChatTurn {self.id} conversation={self.conversation_id} {self.outcome!r}>"
+
+
+class ChatUsageDay(Base):
+    """What one member used on one day (a date in Asia/Jerusalem)."""
+
+    __tablename__ = "chat_usage_days"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    turns: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    declines: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    cost_micro_usd: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+    def __repr__(self) -> str:
+        return f"<ChatUsageDay user={self.user_id} {self.day} turns={self.turns}>"
 
 
 class FeatureTester(Base):

@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI
 from eifo_api import __version__
 from eifo_api.caching import CatalogCacheMiddleware
 from eifo_api.chat.profiles import startup_check
+from eifo_api.chat.store import purge_expired
 from eifo_api.deps import require_membership
 from eifo_api.errors import install_error_handlers
 from eifo_api.logging_privacy import install_log_filters
@@ -78,6 +79,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
                         "Run `eifo-fetch db upgrade` to restore them."
                     )
         logger.info("eifo-api %s ready", __version__)
+        _purge_old_chats(app)
         _say_where_sign_in_goes(settings)
         # The connector's sessions live as long as the app does.
         sessions = app.state.mcp_sessions
@@ -90,6 +92,20 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine.dispose()
         if app.state.tmdb is not None:
             app.state.tmdb.close()
+
+
+def _purge_old_chats(app: FastAPI) -> None:
+    """Delete conversations 30 days past their last turn, once per start.
+
+    The API has no scheduler (the fetcher's is not run on the server), so, like
+    expired sessions, old rows are tidied where the process is already awake.
+    A failure here is logged and never stops the app from serving.
+    """
+    try:
+        with app.state.session_factory() as session:
+            purge_expired(session)
+    except Exception:
+        logger.exception("purging old chat conversations failed")
 
 
 def _say_where_sign_in_goes(settings: Settings) -> None:

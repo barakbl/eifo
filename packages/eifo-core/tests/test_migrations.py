@@ -586,3 +586,72 @@ class TestFeatureToggles:
                 )
         finally:
             engine.dispose()
+
+
+CHAT_TABLES = frozenset({"chat_conversations", "chat_turns", "chat_usage_days"})
+
+
+class TestChatTables:
+    """0036 adds the chat tables and the member quota override column."""
+
+    def _inspect(self, db_url: str) -> tuple[set[str], set[str]]:
+        engine = create_engine(db_url)
+        try:
+            inspector = inspect(engine)
+            columns = {c["name"] for c in inspector.get_columns("users")}
+            return set(inspector.get_table_names()), columns
+        finally:
+            engine.dispose()
+
+    def test_round_trip(self, tmp_path: Path) -> None:
+        db_url = f"sqlite:///{tmp_path / 'chat.db'}"
+        upgrade(db_url)
+        tables, columns = self._inspect(db_url)
+        assert tables >= CHAT_TABLES
+        assert "chat_quota_override" in columns
+
+        downgrade(db_url, "0035_feature_toggles")
+        tables, columns = self._inspect(db_url)
+        assert not CHAT_TABLES & tables
+        assert "chat_quota_override" not in columns
+
+        upgrade(db_url)
+        tables, columns = self._inspect(db_url)
+        assert tables >= CHAT_TABLES
+        assert "chat_quota_override" in columns
+
+    def test_deleting_a_user_deletes_their_chat_rows(self, tmp_path: Path) -> None:
+        engine = _migrated_engine(tmp_path)
+        try:
+            with engine.begin() as connection:
+                connection.execute(text("PRAGMA foreign_keys=ON"))
+                connection.execute(
+                    text(
+                        "INSERT INTO users (id, auth_provider, auth_subject, display_name, "
+                        "is_public, my_source_ids, created_at, last_login_at) "
+                        "VALUES (1, 'google', 'g1', 'A', 0, '[]', "
+                        "'2026-12-01 00:00:00', '2026-12-01 00:00:00')"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO chat_conversations (id, user_id, created_at, last_turn_at) "
+                        "VALUES (1, 1, '2026-12-01 00:00:00', '2026-12-01 00:00:00')"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO chat_turns (id, conversation_id, user_id, created_at, "
+                        "tool_calls, result_ids) "
+                        "VALUES (1, 1, 1, '2026-12-01 00:00:00', '[]', '[]')"
+                    )
+                )
+                connection.execute(
+                    text("INSERT INTO chat_usage_days (user_id, day) VALUES (1, '2026-12-01')")
+                )
+                connection.execute(text("DELETE FROM users WHERE id = 1"))
+                for table in sorted(CHAT_TABLES):
+                    count = connection.execute(text(f"SELECT count(*) FROM {table}")).scalar()
+                    assert count == 0, table
+        finally:
+            engine.dispose()

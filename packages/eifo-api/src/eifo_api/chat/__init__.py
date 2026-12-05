@@ -1,4 +1,4 @@
-"""The chat assistant's model layer."""
+"""The chat assistant: the model layer, and Eifo's own tools called in process as the member."""
 
 from eifo_api.chat.cost import cost_micro_usd
 from eifo_api.chat.messages import (

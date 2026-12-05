@@ -14,6 +14,7 @@ credentials.
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import secrets
 
@@ -29,6 +30,13 @@ API_TOKEN_PREFIX = "eifo_pat_"
 #: Bytes of randomness behind the prefix. 256 bits: this is a bearer credential
 #: with no second factor and no expiry, so guessing must not be a strategy.
 TOKEN_BYTES = 32
+
+#: The name of the token the chat assistant mints for a member. It is not one
+#: the member made, so the token list in Settings leaves it out.
+CHAT_TOKEN_NAME = "Chat (automatic)"
+
+#: How long a chat token works. Short: it is minted again on demand.
+CHAT_TOKEN_LIFETIME = dt.timedelta(hours=1)
 
 
 def new_api_token() -> str:

@@ -331,6 +331,10 @@ class ChatProfile(BaseModel):
     #: Who receives the member's messages, for the first-use notice ("Anthropic").
     #: Empty for a model that runs on our own machine.
     provider: str = ""
+    #: The first-use notice in each language; empty uses the built-in wording,
+    #: which names ``provider`` when there is one.
+    notice_en: str = ""
+    notice_he: str = ""
     #: A monthly spend cap in micro-dollars for this profile; unset means no cap.
     #: The budget breaker reads it. Set a spend limit in the provider's console too.
     monthly_budget_micro_usd: int | None = Field(default=None, ge=0)

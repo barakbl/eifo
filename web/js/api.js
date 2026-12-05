@@ -85,8 +85,9 @@ async function request(path, { signal, method = "GET", body } = {}) {
 }
 
 /** The chat panel's settings: availability, model label, turns left today. */
-export function getChatConfig(options) {
-  return request("/me/chat/config", options);
+export function getChatConfig({ lang, ...options } = {}) {
+  const query = lang ? `?lang=${encodeURIComponent(lang)}` : "";
+  return request(`/me/chat/config${query}`, options);
 }
 
 /**
@@ -517,4 +518,27 @@ export function listAdditions({ page = 1, pageSize = 50 } = {}, options) {
 
 export function removeAddition(titleId) {
   return request(`/admin/additions/${encodeURIComponent(titleId)}`, { method: "DELETE" });
+}
+
+/** The member's past conversations, newest first. */
+export function listChatConversations(options) {
+  return request("/me/chat/conversations", options);
+}
+
+/** One conversation with its turns; cards are re-fetched on the server. */
+export function getChatConversation(id, options) {
+  return request(`/me/chat/conversations/${encodeURIComponent(id)}`, options);
+}
+
+export function deleteChatConversation(id) {
+  return request(`/me/chat/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function deleteAllChatConversations() {
+  return request("/me/chat/conversations", { method: "DELETE" });
+}
+
+/** Record that the member saw the first-use notice for their current profile. */
+export function markChatNoticeSeen() {
+  return request("/me/chat/notice", { method: "POST" });
 }

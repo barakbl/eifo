@@ -13,8 +13,9 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -28,12 +29,20 @@ from eifo_api.chat.store import (
     ConversationLocked,
     ConversationNotFound,
     create_or_continue,
+    delete_all,
+    delete_conversation,
     jerusalem_day,
+    list_conversations,
+    mark_notice_seen,
+    notice_seen,
+    owned_conversation,
+    replay,
     turn_count,
     usage_for_day,
 )
 from eifo_api.chat.turn import TurnDeps, TurnInput, run_turn
-from eifo_api.chat.wording import normalise_lang
+from eifo_api.chat.wording import normalise_lang, notice_text
+from eifo_api.converters import hydrate_titles, to_card
 from eifo_api.deps import CsrfDep, PrincipalDep
 from eifo_api.ratelimit import Draw, Rate
 from eifo_api.toggles import is_on
@@ -67,6 +76,16 @@ class TurnRequest(BaseModel):
     lang: str | None = Field(default=None, max_length=16)
 
 
+class NoticeOut(BaseModel):
+    """The first-use notice for the member's current profile."""
+
+    text: str
+    #: Changes with the profile's provider or model.
+    key: str
+    #: Whether the member already acknowledged this notice.
+    seen: bool
+
+
 class ChatConfigOut(BaseModel):
     """What the chat panel needs before the first message."""
 
@@ -80,6 +99,7 @@ class ChatConfigOut(BaseModel):
     #: Suggested first messages.
     starters: list[str] = Field(default_factory=list)
     profile: str
+    notice: NoticeOut
 
 
 def _single_worker(request: Request) -> bool:
@@ -88,7 +108,9 @@ def _single_worker(request: Request) -> bool:
 
 
 @router.get("/me/chat/config", response_model=ChatConfigOut, summary="Chat settings for you")
-async def chat_config(request: Request, principal: PrincipalDep) -> ChatConfigOut:
+async def chat_config(
+    request: Request, principal: PrincipalDep, lang: str | None = None
+) -> ChatConfigOut:
     """Whether chat can answer now, which model, and today's use."""
     app = request.app
     settings = app.state.settings
@@ -104,6 +126,12 @@ async def chat_config(request: Request, principal: PrincipalDep) -> ChatConfigOu
             available = False
         if not gates.can_chat(session, settings, principal):
             available = False
+        seen = notice_seen(session, principal.user.id, profile.notice_key)
+    notice = NoticeOut(
+        text=notice_text(profile, normalise_lang(lang or request.headers.get("accept-language"))),
+        key=profile.notice_key,
+        seen=seen,
+    )
     return ChatConfigOut(
         available=available,
         label=profile.label,
@@ -111,7 +139,137 @@ async def chat_config(request: Request, principal: PrincipalDep) -> ChatConfigOu
         turns_today=used,
         starters=[],
         profile=profile.key,
+        notice=notice,
     )
+
+
+class ConversationOut(BaseModel):
+    id: int
+    title: str | None
+    created_at: str
+    last_turn_at: str
+    locked: bool
+
+
+class TurnOut(BaseModel):
+    id: int
+    message: str
+    reply: str | None
+    created_at: str
+    #: Cards re-fetched from the stored title ids, in order; gone titles are dropped.
+    cards: list[dict[str, Any]]
+
+
+class ConversationDetailOut(BaseModel):
+    id: int
+    title: str | None
+    locked: bool
+    turns: list[TurnOut]
+
+
+class DeletedOut(BaseModel):
+    deleted: int
+
+
+@router.get(
+    "/me/chat/conversations",
+    response_model=list[ConversationOut],
+    summary="Your past conversations, newest first",
+)
+async def list_my_conversations(
+    request: Request, response: Response, principal: PrincipalDep
+) -> list[ConversationOut]:
+    response.headers["Cache-Control"] = "no-store"
+    with request.app.state.session_factory() as session:
+        return [
+            ConversationOut(
+                id=row.id,
+                title=row.title,
+                created_at=row.created_at.isoformat(),
+                last_turn_at=row.last_turn_at.isoformat(),
+                locked=bool(row.locked),
+            )
+            for row in list_conversations(session, principal.user.id)
+        ]
+
+
+@router.get(
+    "/me/chat/conversations/{conversation_id}",
+    response_model=ConversationDetailOut,
+    summary="Replay one of your conversations",
+)
+async def get_my_conversation(
+    conversation_id: int, request: Request, response: Response, principal: PrincipalDep
+) -> ConversationDetailOut:
+    response.headers["Cache-Control"] = "no-store"
+    user_id = principal.user.id
+    with request.app.state.session_factory() as session:
+        try:
+            turns = replay(session, user_id, conversation_id)
+        except ConversationNotFound:
+            raise HTTPException(status_code=404, detail="No such conversation") from None
+        conversation = owned_conversation(session, user_id, conversation_id)
+        wanted: list[int] = []
+        for turn in turns:
+            wanted.extend(i for i in (turn.result_ids or []) if isinstance(i, int))
+        found = {
+            title.id: to_card(title).model_dump(mode="json")
+            for title in hydrate_titles(session, list(dict.fromkeys(wanted)))
+        }
+        return ConversationDetailOut(
+            id=conversation_id,
+            title=conversation.title if conversation else None,
+            locked=bool(conversation.locked) if conversation else False,
+            turns=[
+                TurnOut(
+                    id=turn.id,
+                    message=turn.message,
+                    reply=turn.reply,
+                    created_at=turn.created_at.isoformat(),
+                    cards=[
+                        found[i]
+                        for i in dict.fromkeys(turn.result_ids or [])
+                        if isinstance(i, int) and i in found
+                    ],
+                )
+                for turn in turns
+            ],
+        )
+
+
+@router.delete(
+    "/me/chat/conversations/{conversation_id}",
+    status_code=204,
+    summary="Delete one of your conversations, now",
+)
+async def delete_my_conversation(
+    conversation_id: int, request: Request, principal: PrincipalDep, _csrf: CsrfDep
+) -> Response:
+    with request.app.state.session_factory() as session:
+        if not delete_conversation(session, principal.user.id, conversation_id):
+            raise HTTPException(status_code=404, detail="No such conversation")
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@router.delete(
+    "/me/chat/conversations",
+    response_model=DeletedOut,
+    summary="Delete all your conversations, now",
+)
+async def delete_my_conversations(
+    request: Request, response: Response, principal: PrincipalDep, _csrf: CsrfDep
+) -> DeletedOut:
+    response.headers["Cache-Control"] = "no-store"
+    with request.app.state.session_factory() as session:
+        return DeletedOut(deleted=delete_all(session, principal.user.id))
+
+
+@router.post("/me/chat/notice", status_code=204, summary="Record that you saw the chat notice")
+async def post_notice_seen(request: Request, principal: PrincipalDep, _csrf: CsrfDep) -> Response:
+    profile = profile_for(principal.user, request.app.state.settings)
+    with request.app.state.session_factory() as session:
+        mark_notice_seen(session, principal.user.id, profile.notice_key)
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.post(

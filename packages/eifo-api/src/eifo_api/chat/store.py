@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from eifo_core.models import ChatConversation, ChatTurn, ChatUsageDay
+from eifo_core.models import ChatConversation, ChatTurn, ChatUsageDay, User
 from eifo_core.types import utcnow
 
 logger = logging.getLogger("eifo.api.chat")
@@ -59,6 +59,13 @@ def _owned(session: Session, user_id: int, conversation_id: int) -> ChatConversa
             ChatConversation.user_id == user_id,
         )
     ).first()
+
+
+def owned_conversation(
+    session: Session, user_id: int, conversation_id: int
+) -> ChatConversation | None:
+    """The member's conversation, or None (missing, or somebody else's)."""
+    return _owned(session, user_id, conversation_id)
 
 
 def create_or_continue(
@@ -200,6 +207,22 @@ def delete_all(session: Session, user_id: int) -> int:
     _delete_conversations(session, ids)
     logger.info("chat: deleted %d conversations of a member", len(ids))
     return len(ids)
+
+
+def notice_seen(session: Session, user_id: int, notice_key: str) -> bool:
+    """Whether the member acknowledged the notice for this profile key."""
+    user = session.get(User, user_id)
+    return user is not None and user.chat_notice_key == notice_key
+
+
+def mark_notice_seen(session: Session, user_id: int, notice_key: str) -> None:
+    """Record that the member saw the notice for this profile key (idempotent)."""
+    user = session.get(User, user_id)
+    if user is None:
+        return
+    if user.chat_notice_key != notice_key:
+        user.chat_notice_key = notice_key
+        session.commit()
 
 
 def purge_expired(

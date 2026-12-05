@@ -263,3 +263,20 @@ def test_hebrew_latin_names_are_hyphenated_and_services_joined() -> None:
     )
     got = heading("search_titles", {"services": ["Netflix", "Disney+"]}, "he")
     assert "ב-Netflix וב-Disney+" in got
+
+
+class TestNoticeText:
+    def test_local_default_says_nothing_leaves_the_server(self) -> None:
+        from eifo_api.chat.wording import notice_text
+        from eifo_core.settings import ChatProfile
+
+        assert "not sent to any outside company" in notice_text(ChatProfile(), "en")
+        assert "30" in notice_text(ChatProfile(), "he")
+
+    def test_provider_is_named_and_own_text_wins(self) -> None:
+        from eifo_api.chat.wording import notice_text
+        from eifo_core.settings import ChatProfile
+
+        paid = ChatProfile(provider="Anthropic")
+        assert "Anthropic" in notice_text(paid, "he")
+        assert notice_text(ChatProfile(notice_he=" שלום "), "he") == "שלום"

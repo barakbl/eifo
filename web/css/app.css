@@ -4007,10 +4007,19 @@ input {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   background: var(--surface-raised);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chat__notice p {
+  margin: 0;
 }
 
 .chat__notice--error,
-.chat__notice--unavailable {
+.chat__notice--unavailable,
+.chat__notice--turnLimit {
   border-color: var(--danger);
 }
 
@@ -4038,4 +4047,222 @@ input {
 
 .chat [hidden] {
   display: none;
+}
+
+/* History: a sidebar beside the thread on a desktop, a sheet over it on a phone. */
+.chat--withhistory {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+  max-inline-size: 80rem;
+}
+
+.chat__main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.chat__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.chat__history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  position: sticky;
+  inset-block-start: var(--space-4);
+  max-block-size: calc(100vh - 2rem);
+  overflow-y: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.chat__historyhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.chat__historytitle {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.chat__historylist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat__historyitem {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.chat__historyopen {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-block-size: var(--tap);
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat__historydelete {
+  min-block-size: var(--tap);
+  min-inline-size: var(--tap);
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat__historyopen:hover,
+.chat__historydelete:hover {
+  background: var(--surface-raised);
+}
+
+.chat__historyopen:focus-visible,
+.chat__historydelete:focus-visible,
+.chat__historytoggle:focus-visible,
+.chat__historyclose:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.chat__historyopen[aria-current="true"] {
+  background: var(--surface-raised);
+  font-weight: 600;
+}
+
+.chat__historyitem {
+  flex-wrap: wrap;
+}
+
+.chat__confirmslot {
+  flex-basis: 100%;
+}
+
+.chat__historyempty,
+.chat__historyerror {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.chat__historyerror {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chat__scrim {
+  display: none;
+}
+
+.chat__historylist {
+  overflow-y: auto;
+}
+
+.chat__historytoggle,
+.chat__historyclose,
+.chat__confirm .button,
+.chat__historyretry {
+  min-block-size: var(--tap);
+  min-inline-size: var(--tap);
+}
+
+.chat__confirm,
+.chat__firstuse {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+
+.chat__confirm p,
+.chat__firstuse p,
+.chat__firstuse h3 {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.chat__historytoggle,
+.chat__historyclose {
+  display: none;
+}
+
+@media (max-width: 48rem) {
+  .chat--withhistory {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chat__historytoggle,
+  .chat__historyclose {
+    display: inline-block;
+  }
+
+  /* A sheet rising from the bottom edge. */
+  .chat__history {
+    position: fixed;
+    inset-inline: 0;
+    inset-block-end: 0;
+    z-index: 20;
+    max-block-size: 70vh;
+    overflow-y: auto;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+    transform: translateY(100%);
+    visibility: hidden;
+    transition:
+      transform 200ms ease,
+      visibility 200ms;
+  }
+
+  .chat--historyopen .chat__history {
+    transform: none;
+    visibility: visible;
+  }
+
+  .chat--historyopen .chat__scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    background: rgb(0 0 0 / 0.5);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chat__history {
+      transition: none;
+    }
+  }
 }

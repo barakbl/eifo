@@ -313,7 +313,11 @@ class TestConfig:
 
         assert before.status_code == 200
         assert before.headers["cache-control"] == "no-store"
-        assert before.json() == {
+        notice = before.json().pop("notice")
+        assert notice["seen"] is False
+        assert notice["key"] == "local:"
+        assert before.json() | {"notice": None} == {
+            "notice": None,
             "available": True,
             "label": "Local",
             "profile": "local",

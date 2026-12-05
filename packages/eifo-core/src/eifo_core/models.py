@@ -672,6 +672,8 @@ class User(Base):
 
     #: Daily chat turns this member may take: null means the default, 0 blocks.
     chat_quota_override: Mapped[int | None] = mapped_column(Integer)
+    #: The notice key of the chat profile whose first-use notice they have seen.
+    chat_notice_key: Mapped[str | None] = mapped_column(String(200))
 
     chat_conversations: Mapped[list[ChatConversation]] = relationship(
         back_populates="user",

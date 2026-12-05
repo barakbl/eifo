@@ -38,6 +38,9 @@ class Profile:
     provider: str = ""
     #: Monthly spend cap in micro-dollars, or None for no cap.
     monthly_budget_micro_usd: int | None = None
+    #: The profile's own first-use notice per language; empty means the default.
+    notice_en: str = ""
+    notice_he: str = ""
 
     @property
     def notice_key(self) -> str:
@@ -68,6 +71,8 @@ def make_profile(
         configured=secret is not None or not config.requires_key,
         api_key=secret,
         provider=config.provider,
+        notice_en=config.notice_en,
+        notice_he=config.notice_he,
         monthly_budget_micro_usd=config.monthly_budget_micro_usd,
     )
 

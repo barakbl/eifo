@@ -345,6 +345,16 @@ active = "local"
 # Seconds to wait on a model: connecting, and for each chunk of its answer
 # (so also for the first byte). Past it the turn ends as "unavailable".
 provider_timeout_seconds = 30
+# Limits (the defaults are shown). A declined turn counts twice toward the day.
+# daily_turns = 40            # admin_daily_turns = 160; resets at midnight Asia/Jerusalem
+# turns_per_minute = 6
+# max_message_chars = 500
+# max_conversation_turns = 30
+# decline_lock = 3            # declines in a row that lock a conversation
+# local_concurrency = 1       # model turns at once
+# queue_size = 5              # turns allowed to wait for the slot
+# queue_wait_seconds = 120
+# monthly_budget_micro_usd = 0  # 0 = no cap; only priced profiles ever reach it
 
 [chat.profiles.local]
 # "openai" speaks the OpenAI-compatible chat API, which local runtimes serve.

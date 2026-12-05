@@ -353,6 +353,24 @@ class ChatConfig(BaseModel):
     tiers: dict[str, str] = Field(default_factory=dict)
     #: Profile to the profile tried once if it is unavailable. Must be another vendor.
     fallbacks: dict[str, str] = Field(default_factory=dict)
+    #: Turns a member may use per day (Asia/Jerusalem); a declined turn counts twice.
+    daily_turns: int = Field(default=40, ge=0)
+    admin_daily_turns: int = Field(default=160, ge=0)
+    #: A member's turns per minute, before the daily quota.
+    turns_per_minute: int = Field(default=6, ge=1)
+    max_message_chars: int = Field(default=500, ge=1)
+    max_conversation_turns: int = Field(default=30, ge=1)
+    #: This many declined turns in a row lock the conversation.
+    decline_lock: int = Field(default=3, ge=1)
+    #: Model turns that run at once on the local model: one slot.
+    local_concurrency: int = Field(default=1, ge=1)
+    #: Turns allowed to wait for the slot; the next request is told Chat is busy.
+    queue_size: int = Field(default=5, ge=0)
+    #: How long a turn waits in the queue before it ends as busy.
+    queue_wait_seconds: float = Field(default=120.0, gt=0)
+    #: Monthly spend (micro-USD) at which Chat pauses until the 1st; 0 means no cap.
+    #: Priced profiles only: a profile that costs nothing never reaches it.
+    monthly_budget_micro_usd: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def _active_exists(self) -> ChatConfig:

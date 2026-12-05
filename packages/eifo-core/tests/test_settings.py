@@ -304,3 +304,13 @@ class TestChatTiersAndFallbacks:
     def test_budget_cannot_be_negative(self) -> None:
         with pytest.raises(ValueError):
             ChatProfile(monthly_budget_micro_usd=-1)
+
+
+def test_chat_limits_default_to_the_agreed_numbers() -> None:
+    from eifo_core.settings import ChatConfig
+
+    chat = ChatConfig()
+    assert (chat.daily_turns, chat.admin_daily_turns, chat.turns_per_minute) == (40, 160, 6)
+    assert (chat.max_message_chars, chat.max_conversation_turns, chat.decline_lock) == (500, 30, 3)
+    assert (chat.local_concurrency, chat.queue_size, chat.queue_wait_seconds) == (1, 5, 120.0)
+    assert chat.monthly_budget_micro_usd == 0

@@ -44,8 +44,9 @@ from eifo_api.chat.models.base import ChatModel, ModelRequest, ModelStream
 from eifo_api.chat.models.errors import ChatModelError, ModelUnavailable
 from eifo_api.chat.profiles import Profile
 from eifo_api.chat.prompt import MAX_CHAT_RESULTS
+from eifo_api.chat.queue import QueueTimeout, Ticket
 from eifo_api.chat.runtime import Toolbox
-from eifo_api.chat.store import append_turn, record_usage, replay
+from eifo_api.chat.store import append_turn, lock_on_decline_streak, record_usage, replay
 from eifo_api.chat.wording import (
     DECLINES,
     LISTING_TOOLS,
@@ -146,6 +147,17 @@ class Text:
 
 
 @dataclass(frozen=True, slots=True)
+class Queued:
+    """The turn is waiting for the model; ``position`` is its 1-based place in line."""
+
+    name: ClassVar[str] = "queue"
+    position: int
+
+    def data(self) -> dict[str, Any]:
+        return {"position": self.position}
+
+
+@dataclass(frozen=True, slots=True)
 class Done:
     name: ClassVar[str] = "done"
     outcome: str
@@ -166,18 +178,20 @@ class Failed:
         return {"code": self.code, "message": self.message}
 
 
-Event = TurnStarted | Status | Results | Text | Done | Failed
+Event = TurnStarted | Queued | Status | Results | Text | Done | Failed
 
 _ERROR_MESSAGES: dict[Lang, dict[str, str]] = {
     "en": {
         "unavailable": "The assistant is not available right now. The rest of Eifo is.",
         "model_error": "The assistant could not answer that. Please try again.",
         "internal": "Something went wrong. Please try again.",
+        "busy": "Chat is busy right now. Please try again in a minute.",
     },
     "he": {
         "unavailable": "העוזר לא זמין כרגע. שאר איפה עובד כרגיל.",
         "model_error": "העוזר לא הצליח לענות. נסו שוב.",
         "internal": "משהו השתבש. נסו שוב.",
+        "busy": "הצ'אט עמוס כרגע. נסו שוב בעוד דקה.",
     },
 }
 
@@ -209,8 +223,13 @@ class TurnDeps:
     session_factory: sessionmaker[Session]
     #: Whether the chat toggle is still on; asked before every step.
     toggle_on: Callable[[], bool]
-    #: Held while the turn runs; the cut-off clock starts once it is entered.
-    slot: Callable[[], Any] | None = None
+    #: The turn's place in the queue; the cut-off clock starts once it is promoted.
+    #: Released when the turn ends. None runs at once (no queue).
+    ticket: Ticket | None = None
+    #: How long to wait for the slot before the turn ends as busy.
+    queue_wait_seconds: float = 120.0
+    #: This many declined turns in a row lock the conversation.
+    decline_lock: int = 3
     deadline_seconds: float = TURN_DEADLINE_SECONDS
     clock: Callable[[], float] = time.monotonic
 
@@ -246,11 +265,17 @@ async def run_turn(deps: TurnDeps, inp: TurnInput) -> AsyncIterator[Event]:
     recorded = False
     try:
         try:
-            async with _slot(deps):
-                state.started = deps.clock()
-                yield TurnStarted(inp.conversation_id, deps.profile.label, inp.lang)
-                async for event in _steps(deps, inp, state):
-                    yield event
+            yield TurnStarted(inp.conversation_id, deps.profile.label, inp.lang)
+            if deps.ticket is not None:
+                async for position in deps.ticket.wait(deps.queue_wait_seconds):
+                    yield Queued(position)
+            state.started = deps.clock()
+            async for event in _steps(deps, inp, state):
+                yield event
+        except QueueTimeout:
+            logger.warning("chat turn gave up waiting in the queue")
+            state.outcome = "busy"
+            state.error = _failure("busy", inp.lang)
         except ModelUnavailable:
             logger.warning("chat model unavailable")
             state.outcome = "unavailable"
@@ -263,12 +288,14 @@ async def run_turn(deps: TurnDeps, inp: TurnInput) -> AsyncIterator[Event]:
             logger.exception("chat turn failed")
             state.outcome = "failed"
             state.error = _failure("internal", inp.lang)
+        _release(deps)  # the slot is free as soon as the model is done
         turn_id = _record(deps, inp, state)
         recorded = True
         if state.error is not None:
             yield state.error
         yield Done(state.outcome, turn_id, _ms(state.started or state.requested, deps.clock()))
     finally:
+        _release(deps)
         if not recorded:
             # Closed from outside: the client went away or the server is stopping.
             state.outcome = state.outcome or "cancelled"
@@ -278,16 +305,9 @@ async def run_turn(deps: TurnDeps, inp: TurnInput) -> AsyncIterator[Event]:
                 logger.exception("recording a cancelled chat turn failed")
 
 
-class _NoSlot:
-    async def __aenter__(self) -> None:
-        return None
-
-    async def __aexit__(self, *exc: object) -> None:
-        return None
-
-
-def _slot(deps: TurnDeps) -> Any:
-    return deps.slot() if deps.slot is not None else _NoSlot()
+def _release(deps: TurnDeps) -> None:
+    if deps.ticket is not None:
+        deps.ticket.release()
 
 
 def _failure(code: str, lang: Lang) -> Failed:
@@ -668,8 +688,16 @@ def _record(deps: TurnDeps, inp: TurnInput, state: _State) -> int | None:
         record_usage(
             session,
             inp.user_id,
-            turns=0 if state.outcome == "unavailable" else 1,
+            turns=0 if _free(state) else 1,
             declines=1 if state.declined else 0,
             cost_micro_usd=cost,
         )
+        lock_on_decline_streak(session, conversation, deps.decline_lock)
         return turn.id
+
+
+def _free(state: _State) -> bool:
+    """Turns that cost the member nothing: the model was down, or never got to run."""
+    return state.outcome in {"unavailable", "busy"} or (
+        state.outcome == "cancelled" and not state.started
+    )

@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from helpers import SignIn
 from httpx import Response
+from providers import GOOGLE_EMAIL
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from turn_fakes import ProbedModel, StubTools, card, listing
@@ -19,10 +20,19 @@ from eifo_api.chat.models.fake import FakeChatModel, Turn
 from eifo_api.chat.runtime import ChatRuntime
 from eifo_api.routers.chat import CHAT_TOGGLE
 from eifo_api.security import CSRF_HEADER
-from eifo_core.models import ChatConversation, ChatTurn, FeatureToggle
+from eifo_core.enums import MemberRole
+from eifo_core.models import ChatConversation, ChatTurn, FeatureToggle, Member
 
 TURNS = "/api/v1/me/chat/turns"
 CONFIG = "/api/v1/me/chat/config"
+
+
+@pytest.fixture(autouse=True)
+def _signed_in_user_is_a_member(session_factory: sessionmaker[Session]) -> None:
+    """Chat is for members: the account ``sign_in`` creates is on the allow-list."""
+    with session_factory() as session:
+        session.add(Member(email=GOOGLE_EMAIL, role=MemberRole.MEMBER))
+        session.commit()
 
 
 def set_toggle(factory: sessionmaker[Session], state: str) -> None:
@@ -227,10 +237,8 @@ class TestTurns:
         assert [name for name, _ in got] == ["turn", "text", "done"]
         assert got[1][1]["kind"] == "question"
 
-    @pytest.mark.parametrize(
-        "body", [{"message": ""}, {"message": "   "}, {"message": "x" * 2001}, {}]
-    )
-    def test_a_bad_message_is_422(
+    @pytest.mark.parametrize("body", [{"message": ""}, {"message": "   "}, {"message": "x" * 501}])
+    def test_a_bad_message_is_400(
         self,
         client: TestClient,
         app: FastAPI,
@@ -241,7 +249,19 @@ class TestTurns:
         install(app, FakeChatModel([]))
         csrf = sign_in()
         set_toggle(session_factory, "on")
-        assert client.post(TURNS, json=body, headers={CSRF_HEADER: csrf}).status_code == 422
+        assert client.post(TURNS, json=body, headers={CSRF_HEADER: csrf}).status_code == 400
+
+    def test_a_missing_message_is_422(
+        self,
+        client: TestClient,
+        app: FastAPI,
+        session_factory: sessionmaker[Session],
+        sign_in: SignIn,
+    ) -> None:
+        install(app, FakeChatModel([]))
+        csrf = sign_in()
+        set_toggle(session_factory, "on")
+        assert client.post(TURNS, json={}, headers={CSRF_HEADER: csrf}).status_code == 422
 
     def test_somebody_elses_or_a_missing_conversation_is_404(
         self,
@@ -297,11 +317,12 @@ class TestConfig:
             "available": True,
             "label": "Local",
             "profile": "local",
-            "turns_left": None,
+            "turns_left": 40,
             "turns_today": 0,
             "starters": [],
         }
         assert after.json()["turns_today"] == 1
+        assert after.json()["turns_left"] == 39
 
     def test_available_is_false_while_the_runtime_is_down(
         self,

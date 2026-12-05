@@ -87,6 +87,11 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         _purge_old_chats(app)
         warm = _start_chat_warm_up(app)
         _say_where_sign_in_goes(settings)
+        if settings.serve_workers > 1:
+            logger.error(
+                "serve_workers=%d: chat queues turns in one process, so it is switched off",
+                settings.serve_workers,
+            )
         # The connector's sessions live as long as the app does.
         sessions = app.state.mcp_sessions
         if sessions is not None:

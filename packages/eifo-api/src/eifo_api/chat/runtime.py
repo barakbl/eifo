@@ -9,8 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from fastapi import FastAPI
@@ -20,6 +19,7 @@ from eifo_api.chat.bridge import get_chat_tools
 from eifo_api.chat.models.base import ChatModel, ModelRequest, ToolSpec
 from eifo_api.chat.models.registry import build_model
 from eifo_api.chat.profiles import Profile
+from eifo_api.chat.queue import TurnQueue
 from eifo_api.chat.tokens import ChatTokenMinter
 
 logger = logging.getLogger("eifo.api.chat")
@@ -58,6 +58,9 @@ class ChatRuntime:
         self._clock = clock
         self._health: dict[str, tuple[float, bool]] = {}
         self.minter = ChatTokenMinter(app.state.session_factory)
+        chat = app.state.settings.chat
+        #: One model turn at a time, a few waiting; see :mod:`eifo_api.chat.queue`.
+        self.queue = TurnQueue(chat.local_concurrency, chat.queue_size)
 
     @property
     def tools(self) -> Toolbox:
@@ -71,15 +74,6 @@ class ChatRuntime:
             model = self._model_factory(profile)
             self._models[profile.key] = model
         return model
-
-    @asynccontextmanager
-    async def slot(self, user_id: int) -> AsyncIterator[None]:
-        """Where a turn waits for its turn to run. A no-op until the queue exists.
-
-        The 45-second clock starts inside it, so time spent waiting is not
-        counted against the turn.
-        """
-        yield
 
     async def available(self, profile: Profile) -> bool:
         """Whether the model runtime answers; remembered for a few seconds."""

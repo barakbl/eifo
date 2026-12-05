@@ -338,6 +338,9 @@ class ChatConfig(BaseModel):
     """``[chat]``: the models the assistant can use. Keys come only from the environment."""
 
     active: str = "local"
+    #: How long to wait on a model: to connect, and between chunks of its answer
+    #: (so also before the first byte).
+    provider_timeout_seconds: float = Field(default=30.0, ge=1)
     profiles: dict[str, ChatProfile] = Field(default_factory=_default_chat_profiles)
 
     @model_validator(mode="after")

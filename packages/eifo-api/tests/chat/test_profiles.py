@@ -104,8 +104,7 @@ def test_active_must_exist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 def test_registry_maps_openai_and_builds_registered_adapters() -> None:
     assert "openai" in ADAPTERS
     profile = make_profile("local", ChatProfile(), {})
-    with pytest.raises(NotImplementedError):
-        build_model(profile)
+    assert build_model(profile).label == "local"
     sentinel = object()
     try:
         register_adapter("probe", lambda p: sentinel)  # type: ignore[arg-type,return-value]

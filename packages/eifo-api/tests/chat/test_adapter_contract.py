@@ -11,8 +11,10 @@ import asyncio
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import pytest
+from openai_fakes import model_with
 
 from eifo_api.chat import (
     ChatModel,
@@ -33,9 +35,69 @@ class Harness:
     name: str
     #: Build a model whose next stream is the recording of ``turn``.
     make: Callable[[Turn], ChatModel]
+    #: Whether the wire format reports cache writes (Chat Completions does not).
+    reports_cache_write: bool = True
 
 
-HARNESSES = [Harness("fake", lambda turn: FakeChatModel([turn]))]
+def _openai_chunks(turn: Turn) -> list[dict[str, Any]]:
+    """The wire recording of ``turn``: llama-server's Chat Completions chunks."""
+
+    def chunk(delta: dict[str, Any], finish: str | None = None) -> dict[str, Any]:
+        return {
+            "id": "c",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "m",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+        }
+
+    out: list[dict[str, Any]] = []
+    index: dict[str, int] = {}
+    for part in turn.parts:
+        if isinstance(part, TextDelta):
+            out.append(chunk({"content": part.text}))
+        elif isinstance(part, ToolCallStart):
+            index[part.id] = len(index)
+            call = {"index": index[part.id], "id": part.id, "function": {"name": part.name}}
+            out.append(chunk({"tool_calls": [call]}))
+        elif isinstance(part, ToolCallArgsDelta) and part.delta:
+            call = {"index": index[part.id], "function": {"arguments": part.delta}}
+            out.append(chunk({"tool_calls": [call]}))
+    reason = {
+        "done": "stop",
+        "tools": "tool_calls",
+        "length": "length",
+        "refused": "content_filter",
+    }
+    out.append(chunk({}, reason[turn.stop]))
+    u = turn.usage
+    out.append(
+        {
+            "id": "c",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": "m",
+            "choices": [],
+            "usage": {
+                "prompt_tokens": u.input + u.cached_read,
+                "completion_tokens": u.output,
+                "total_tokens": u.input + u.cached_read + u.output,
+                "prompt_tokens_details": {"cached_tokens": u.cached_read},
+            },
+        }
+    )
+    return out
+
+
+def _openai_model(turn: Turn) -> ChatModel:
+    model, _ = model_with([_openai_chunks(turn)])
+    return model
+
+
+HARNESSES = [
+    Harness("fake", lambda turn: FakeChatModel([turn])),
+    Harness("openai", _openai_model, reports_cache_write=False),
+]
 
 REQUEST = ModelRequest(system="s", messages=(UserText("hi"),))
 ARGS = {"genre": "drama", "year": 2019}
@@ -87,7 +149,9 @@ def test_args_deltas_split_anywhere(harness: Harness, cut: int) -> None:
 
 
 def test_usage_mapping(harness: Harness) -> None:
-    usage = Usage(input=11, cached_read=22, cache_write=33, output=44)
+    usage = Usage(
+        input=11, cached_read=22, cache_write=33 if harness.reports_cache_write else 0, output=44
+    )
     model = harness.make(Turn((TextDelta("x"),), usage=usage))
     _, got, _ = asyncio.run(_run(model))
     assert got == usage

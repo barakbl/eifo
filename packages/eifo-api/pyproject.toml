@@ -25,6 +25,10 @@ dependencies = [
     "prometheus-client>=0.26,<1",
 ]
 
+[project.optional-dependencies]
+# The chat assistant's OpenAI-compatible adapter (llama-server, OpenAI, Groq, ...).
+chat = ["openai>=1.60,<3"]
+
 [project.scripts]
 eifo-api = "eifo_api.__main__:main"
 

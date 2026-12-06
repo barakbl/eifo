@@ -7,7 +7,8 @@
  * member to an id it invented.
  */
 
-import { el, titleCard } from "./ui.js";
+import { cardWithReason, sharedReason } from "./picks.js";
+import { el, icon } from "./ui.js";
 
 /** Cards shown before "+N more". */
 export const CARD_LIMIT = 6;
@@ -25,8 +26,8 @@ export function renderPills(pills) {
   if (!labels.length) return null;
   return el(
     "ul",
-    { class: "chat__pills" },
-    labels.map((label) => el("li", { class: "chat__pill", text: label })),
+    { class: "chat__chips" },
+    labels.map((label) => el("li", {}, el("span", { class: "chip", text: label }))),
   );
 }
 
@@ -68,24 +69,39 @@ export function renderText(text, links = [], knownIds = new Set()) {
   return nodes;
 }
 
-/** The result cards, "+N more" and the catalog link. */
-export function renderCards(results, language, t) {
+/**
+ * The result cards through the shared card and grid, then "+N more" and the
+ * catalog link. `actionsFor(titleId)` gives a card its eye and bookmark.
+ */
+export function renderCards(results, language, t, { actionsFor = null } = {}) {
   const cards = Array.isArray(results?.cards) ? results.cards : [];
   if (!cards.length) return null;
   const shown = cards.slice(0, CARD_LIMIT);
+  const rest = cards.slice(CARD_LIMIT);
   const total = Number.isInteger(results.total) ? results.total : cards.length;
   const more = total - shown.length;
   const href = safeCatalogHref(results.catalog_href);
+  const build = (card, index) =>
+    cardWithReason(card, language, index, t, sharedReason(card, language, t), actionsFor);
+
+  const grid = el("ul", { class: "grid" }, shown.map(build));
+  const moreLabel = t("chat.moreN", { count: more });
+  const showRest = el("button", {
+    class: "button button--quiet",
+    type: "button",
+    text: moreLabel,
+    onClick: (event) => {
+      grid.append(...rest.map((card, index) => build(card, CARD_LIMIT + index)));
+      event.currentTarget.remove();
+    },
+  });
 
   return el("div", { class: "chat__results" }, [
-    el(
-      "ul",
-      { class: "grid chat__cards" },
-      shown.map((card, index) => titleCard(card, language, index, null, t)),
-    ),
+    grid,
     more > 0 || href
       ? el("p", { class: "chat__more" }, [
-          more > 0 ? el("span", { text: t("chat.moreN", { count: more }) }) : null,
+          more > 0 && rest.length ? showRest : null,
+          more > 0 && !rest.length ? el("span", { text: moreLabel }) : null,
           href ? el("a", { class: "chat__catalog", href, text: t("chat.openCatalog") }) : null,
         ])
       : null,
@@ -109,7 +125,7 @@ export function renderRefineChips(results, t, onRefine) {
       el("li", {}, [
         el("button", {
           type: "button",
-          class: "chat__chip",
+          class: "chip",
           text: chip.label,
           onClick: (event) => onRefine(results, chip, event?.currentTarget ?? null),
         }),
@@ -127,18 +143,28 @@ export function renderFeedbackSlot(t, onVote = null) {
   const buttons = new Map();
   const slot = el("div", { class: "chat__fb", dataset: { slot: "feedback" } });
   const failed = el("span", { class: "chat__fberror", role: "status" });
-  for (const [value, emoji, label] of [
-    ["up", "👍", t("chat.thumbsUp")],
-    ["down", "👎", t("chat.thumbsDown")],
+  const mark = (button, on) => {
+    button.setAttribute("aria-pressed", String(on));
+    button.className = on
+      ? "card-action card-action--plain card-action--on"
+      : "card-action card-action--plain";
+  };
+  for (const [value, name, label] of [
+    ["up", "thumbUp", t("chat.thumbsUp")],
+    ["down", "thumbDown", t("chat.thumbsDown")],
   ]) {
-    const button = el("button", {
-      type: "button",
-      class: "chat__fbbtn",
-      disabled: !onVote,
-      "aria-pressed": "false",
-      "aria-label": label,
-      text: emoji,
-    });
+    const button = el(
+      "button",
+      {
+        type: "button",
+        class: "card-action card-action--plain",
+        disabled: !onVote,
+        "aria-pressed": "false",
+        "aria-label": label,
+        title: label,
+      },
+      icon(name),
+    );
     buttons.set(value, button);
     slot.append(button);
     if (!onVote) continue;
@@ -147,13 +173,13 @@ export function renderFeedbackSlot(t, onVote = null) {
       delete slot.dataset.error;
       const before = new Map([...buttons].map(([v, b]) => [v, b.getAttribute("aria-pressed")]));
       for (const [v, b] of buttons) {
-        b.setAttribute("aria-pressed", v === value ? "true" : "false");
+        mark(b, v === value);
         b.disabled = true;
       }
       try {
         await onVote(value);
       } catch {
-        for (const [v, b] of buttons) b.setAttribute("aria-pressed", before.get(v));
+        for (const [v, b] of buttons) mark(b, before.get(v) === "true");
         slot.dataset.error = "true";
         failed.textContent = t("chat.feedbackFailed");
       } finally {
@@ -171,7 +197,7 @@ export function renderFeedbackSlot(t, onVote = null) {
  */
 export function renderMessage(
   items,
-  { language, t, withFeedback = false, onRefine = null, onVote = null },
+  { language, t, withFeedback = false, onRefine = null, onVote = null, actionsFor = null },
 ) {
   const known = new Set();
   for (const item of items) {
@@ -183,12 +209,12 @@ export function renderMessage(
     if (item.type === "results") {
       return el("div", { class: "chat__group" }, [
         renderPills(item.pills),
-        renderCards(item, language, t),
+        renderCards(item, language, t, { actionsFor }),
         renderRefineChips(item, t, onRefine),
       ]);
     }
     const body = renderText(item.text, item.links, known);
-    if (item.kind === "heading") return el("h3", { class: "chat__heading" }, body);
+    if (item.kind === "heading") return el("h2", { class: "section__heading" }, body);
     const cls = item.kind === "why" ? "chat__why" : `chat__text chat__text--${item.kind ?? "answer"}`;
     return el("p", { class: cls }, body);
   });

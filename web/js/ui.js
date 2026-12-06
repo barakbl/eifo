@@ -239,6 +239,9 @@ const ICONS = {
     "M8.5 14.5c.9 1.2 2.1 1.8 3.5 1.8s2.6-.6 3.5-1.8",
     "M9 9.5h.01M15 9.5h.01",
   ],
+  // Thumbs for a vote on a chat answer: one hand, and its mirror.
+  thumbUp: ["M7 11v9H4v-9z", "M7 11l4-7a2 2 0 0 1 2 2v4h5.5a2 2 0 0 1 2 2.3l-1 6a2 2 0 0 1-2 1.7H7"],
+  thumbDown: ["M7 13V4H4v9z", "M7 13l4 7a2 2 0 0 0 2-2v-4h5.5a2 2 0 0 0 2-2.3l-1-6A2 2 0 0 0 17.5 4H7"],
   download: ["M12 4v11M7.5 10.5 12 15l4.5-4.5", "M5 19.5h14"],
 };
 

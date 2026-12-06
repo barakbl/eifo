@@ -53,6 +53,7 @@ class StubTools:
         self.answers = answers or {}
         self.delay = delay
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
+        self.pages: list[int] = []
         self._meet = meet
         self._arrived = 0
         self._together = asyncio.Event()
@@ -64,8 +65,11 @@ class StubTools:
     async def specs(self) -> tuple[ToolSpec, ...]:
         return (ToolSpec("search_titles", "d", {"type": "object"}),)
 
-    async def call(self, token: str, name: str, arguments: dict[str, Any]) -> ToolResult:
+    async def call(
+        self, token: str, name: str, arguments: dict[str, Any], page: int = 1
+    ) -> ToolResult:
         self.calls.append((token, name, arguments))
+        self.pages.append(page)
         if self._on_call is not None:
             self._on_call(name)
         if self._meet:

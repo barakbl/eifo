@@ -37,7 +37,9 @@ class Toolbox(Protocol):
 
     async def specs(self) -> tuple[ToolSpec, ...]: ...
 
-    async def call(self, token: str, name: str, arguments: dict[str, Any]) -> BridgeToolResult: ...
+    async def call(
+        self, token: str, name: str, arguments: dict[str, Any], page: int = 1
+    ) -> BridgeToolResult: ...
 
 
 class ChatRuntime:

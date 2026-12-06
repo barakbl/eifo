@@ -44,6 +44,7 @@ from eifo_api.chat.messages import (
 from eifo_api.chat.messages import ToolResult as ToolResultMessage
 from eifo_api.chat.models.base import ChatModel, ModelRequest, ModelStream
 from eifo_api.chat.models.errors import ChatModelError, ModelTimeout, ModelUnavailable
+from eifo_api.chat.normalize import genre_from_query
 from eifo_api.chat.profiles import Profile
 from eifo_api.chat.prompt import MAX_CHAT_RESULTS
 from eifo_api.chat.queue import QueueTimeout, Ticket
@@ -53,6 +54,7 @@ from eifo_api.chat.wording import (
     DECLINES,
     LISTING_TOOLS,
     NOTICES,
+    PAGED_TOOLS,
     Lang,
     WhyFacts,
     catalog_href,
@@ -124,6 +126,10 @@ class Results:
     total: int
     catalog_href: str | None
     refine: list[dict[str, Any]]
+    #: The arguments the listing ran with, so "+N more" can ask for the next page.
+    args: dict[str, Any] = field(default_factory=dict)
+    #: Whether the next page can be loaded without the model (``POST /me/chat/more``).
+    pageable: bool = False
 
     def data(self) -> dict[str, Any]:
         return {
@@ -133,6 +139,8 @@ class Results:
             "total": self.total,
             "catalog_href": self.catalog_href,
             "refine": self.refine,
+            "args": self.args,
+            "pageable": self.pageable,
         }
 
 
@@ -452,6 +460,12 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                 return
             room = max(0, MAX_TOOL_CALLS - state.tool_calls)
             run, skipped = got.calls[:room], got.calls[room:]
+            rewrites: dict[str, str] = {}
+            for index, call in enumerate(run):
+                fixed, note = genre_from_query(call.name, call.args)
+                if note is not None:
+                    rewrites[call.id] = note
+                    run[index] = ToolCallDone(call.id, call.name, fixed)
             for call in run:
                 yield Status(
                     call.id,
@@ -494,6 +508,7 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                         listing=call.name in LISTING_TOOLS and not result.is_error,
                         added=sorted(state.allowed - before),
                         ms=state.tool_ms.get(call.id, 0),
+                        rewritten=rewrites.get(call.id),
                     )
             if not listed:
                 # A lookup: the model may use it in the next step.
@@ -752,6 +767,8 @@ async def _show(
         total if isinstance(total, int) else len(cards),
         href,
         refine_chips(call.name, call.args, lang),
+        dict(call.args),
+        pageable=call.name in PAGED_TOOLS,
     )
     line = cut(plain(heading(call.name, call.args, lang, seed_title=seed_title, person=person)))
     state.reply.append(line)

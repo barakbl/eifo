@@ -35,7 +35,8 @@ PREFIX_BUDGET_CHARS = 6000
 #: One or two lines each, replacing the MCP descriptions.
 SHORT_DESCRIPTIONS: dict[str, str] = {
     "search_titles": (
-        "Find titles by any mix of filters, best first. "
+        "Find titles by any mix of filters, best first. A genre goes in genres, a kind in "
+        "type; query is only for a title or words in its name. "
         'services=["mine"] is the member\'s own; skip="listed" hides what they saw or saved.'
     ),
     "find": (

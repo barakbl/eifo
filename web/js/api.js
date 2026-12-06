@@ -157,6 +157,18 @@ export async function postChatRefine(
   return openChatStream("/me/chat/refine", payload, signal, fetchImpl);
 }
 
+/**
+ * The next page of a result's listing, as JSON: no model, no quota.
+ * Resolves `{cards, total, page, has_more}`.
+ */
+export function postChatMore({ conversationId, tool, args = {}, page, signal } = {}) {
+  return request("/me/chat/more", {
+    method: "POST",
+    signal,
+    body: { conversation_id: conversationId, tool, args, page },
+  });
+}
+
 async function openChatStream(path, payload, signal, fetchImpl) {
   const headers = { "Content-Type": "application/json", Accept: "text/event-stream" };
   if (csrfToken) headers[CSRF_HEADER] = csrfToken;

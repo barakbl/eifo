@@ -724,7 +724,7 @@ class TestChatTurnDebug:
 
 
 class TestPeopleHebrewNames:
-    """0039 adds Hebrew spellings to people and recreates the people index."""
+    """0040 adds Hebrew spellings to people and recreates the people index."""
 
     def _columns(self, db_url: str) -> dict[str, bool]:
         engine = create_engine(db_url)
@@ -749,7 +749,7 @@ class TestPeopleHebrewNames:
         assert all(columns[name] for name in ("aliases_he", "search_he", "names_checked_at"))
         assert self._index_columns(db_url) == ["name_en", "name_he", "aliases_he", "search_he"]
 
-        downgrade(db_url, "0038_chat_notice_seen")
+        downgrade(db_url, "0039_chat_turn_debug")
         columns = self._columns(db_url)
         assert not {"aliases_he", "search_he", "names_checked_at"} & columns.keys()
         assert self._index_columns(db_url) == ["name_en", "name_he"]
@@ -759,7 +759,7 @@ class TestPeopleHebrewNames:
 
     def test_existing_hebrew_names_are_folded_and_indexed(self, tmp_path: Path) -> None:
         db_url = f"sqlite:///{tmp_path / 'names2.db'}"
-        upgrade(db_url, "0038_chat_notice_seen")
+        upgrade(db_url, "0039_chat_turn_debug")
         engine = create_engine(db_url)
         try:
             with engine.begin() as connection:

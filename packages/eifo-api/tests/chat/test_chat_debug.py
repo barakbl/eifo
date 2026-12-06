@@ -134,7 +134,8 @@ class TestTheTarantinoCase:
         assert tool["role"] == "lookup"
         assert not tool["is_error"]
         end = debug_events(events, "end")[0].payload
-        assert end["outcome"] == "empty"
+        # #226: a find that only matched an unrelated title is a miss, not an empty listing.
+        assert end["outcome"] == "not_found"
         assert "step 2" in end["why"]
         assert "no tool call" in end["why"]
         # The end event goes out before ``done``, and the same trace is stored.

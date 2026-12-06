@@ -104,7 +104,7 @@ TITLES = SearchIndex(
 )
 
 #: People, searched by name (migration 0014; Hebrew spellings and the folded
-#: ``search_he`` column added in 0039). A person has one name in each language
+#: ``search_he`` column added in 0040). A person has one name in each language
 #: at most; matching goes through ``name_en`` and the folded ``search_he``.
 PEOPLE = SearchIndex(
     name="people_fts",

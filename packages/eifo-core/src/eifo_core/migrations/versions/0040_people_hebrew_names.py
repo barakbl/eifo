@@ -13,8 +13,8 @@ and rebuilt. Nothing is dropped from ``people``; the downgrade drops the three
 new columns (the spellings and the stamps are lost, ``name_he`` is kept) and
 restores the two-column index.
 
-Revision ID: 0039_people_hebrew_names
-Revises: 0038_chat_notice_seen
+Revision ID: 0040_people_hebrew_names
+Revises: 0039_chat_turn_debug
 Create Date: 2026-12-06
 """
 
@@ -27,8 +27,8 @@ from eifo_core.fts import PEOPLE, SearchIndex
 from eifo_core.hebrew import search_text
 from eifo_core.types import UtcDateTime
 
-revision: str = "0039_people_hebrew_names"
-down_revision: str | None = "0038_chat_notice_seen"
+revision: str = "0040_people_hebrew_names"
+down_revision: str | None = "0039_chat_turn_debug"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

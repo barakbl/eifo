@@ -28,7 +28,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 #: The index as this migration built it. Frozen here rather than imported from
-#: eifo_core.fts, whose definition moves on (0039 adds columns): this runs before
+#: eifo_core.fts, whose definition moves on (0040 adds columns): this runs before
 #: those columns exist.
 PEOPLE = SearchIndex(name="people_fts", source="people", columns=("name_en", "name_he"))
 

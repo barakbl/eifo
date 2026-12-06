@@ -20,12 +20,17 @@ from collections.abc import Sequence
 
 from alembic import op
 
-from eifo_core.fts import PEOPLE
+from eifo_core.fts import SearchIndex
 
 revision: str = "0014_people_fts"
 down_revision: str | None = "0013_review_decisions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
+
+#: The index as this migration built it. Frozen here rather than imported from
+#: eifo_core.fts, whose definition moves on (0039 adds columns): this runs before
+#: those columns exist.
+PEOPLE = SearchIndex(name="people_fts", source="people", columns=("name_en", "name_he"))
 
 CREATE_TABLE = f"""
 CREATE VIRTUAL TABLE {PEOPLE.name} USING fts5(

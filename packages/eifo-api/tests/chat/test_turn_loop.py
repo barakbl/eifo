@@ -46,7 +46,7 @@ from eifo_api.chat.turn import (
     TurnStarted,
     run_turn,
 )
-from eifo_api.chat.wording import DECLINES, NOTICES
+from eifo_api.chat.wording import DECLINES, NOTICES, not_found_notice
 from eifo_api.metrics import chat as chat_metrics
 from eifo_core.models import ChatConversation, ChatTurn, ChatUsageDay
 from eifo_core.settings import ChatPrice
@@ -324,6 +324,57 @@ class TestSlowMode:
             assert conv is not None
             assert conv.locked
 
+    def test_two_lookups_and_a_search_fit_in_two_steps(self, session_factory: Factory) -> None:
+        user, conversation = new_member(session_factory)
+        model = FakeChatModel(
+            [
+                tools_turn(call("c1", "find", query="טרנטינו")),
+                tools_turn(call("c2", "find", query="Tarantino")),
+                tools_turn(call("c3", "search_titles", person_id=59053)),
+            ]
+        )
+        tools = StubTools({"find": lookup((1, "A")), "search_titles": listing(card(1))})
+
+        events = asyncio.run(
+            collect(make_deps(session_factory, model, tools), make_input(user, conversation))
+        )
+
+        assert len(model.requests) == 3
+        assert done(events).outcome == "listed"
+
+    def test_a_find_with_no_person_or_title_says_the_name_was_not_found(
+        self, session_factory: Factory
+    ) -> None:
+        user, conversation = new_member(session_factory)
+        model = FakeChatModel(
+            [
+                tools_turn(call("c1", "find", query="טרנטינו")),
+                Turn((TextDelta("Hmm."),)),
+            ]
+        )
+        tools = StubTools({"find": ToolResult('{"titles": [], "people": []}', [])})
+
+        events = asyncio.run(
+            collect(make_deps(session_factory, model, tools), make_input(user, conversation))
+        )
+
+        assert done(events).outcome == "not_found"
+        assert [t.text for t in texts(events)] == [not_found_notice("en", "טרנטינו")]
+        assert "טרנטינו" in texts(events)[0].text
+
+    def test_a_find_that_returned_the_title_is_not_a_miss(self, session_factory: Factory) -> None:
+        user, conversation = new_member(session_factory)
+        model = FakeChatModel(
+            [tools_turn(call("c1", "find", query="fauda")), Turn((TextDelta("Hmm."),))]
+        )
+        tools = StubTools({"find": lookup((7, "Fauda"))})
+
+        events = asyncio.run(
+            collect(make_deps(session_factory, model, tools), make_input(user, conversation))
+        )
+
+        assert done(events).outcome == "empty"
+
     def test_a_lookup_then_a_listing_takes_two_model_calls(
         self, session_factory: Factory, catalog: Seeded
     ) -> None:
@@ -362,8 +413,10 @@ class TestSlowMode:
         model = FakeChatModel(
             [
                 tools_turn(call("c1", "find", query="a")),
-                tools_turn(call("c2", "find", query="b")),
-                tools_turn(call("c3", "search_titles")),  # never reached
+                tools_turn(call("c2", "find", query="a")),
+                tools_turn(call("c3", "find", query="a")),
+                tools_turn(call("c4", "find", query="a")),
+                tools_turn(call("c5", "search_titles")),  # never reached
             ]
         )
         tools = StubTools({"find": lookup((1, "A"))})
@@ -372,7 +425,8 @@ class TestSlowMode:
             collect(make_deps(session_factory, model, tools), make_input(user, conversation))
         )
 
-        assert len(model.requests) == 2
+        # Two lookups are free, then two counted steps (the profile's max_steps).
+        assert len(model.requests) == 4
         assert done(events).outcome == "exhausted"
         assert not any(isinstance(e, Results) for e in events)
 

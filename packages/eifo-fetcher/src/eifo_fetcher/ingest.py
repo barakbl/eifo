@@ -565,6 +565,36 @@ class IngestClient:
         )
         return payload
 
+    # ---------------------------------------------------------- people names
+
+    def people_wanted(
+        self, *, limit: int = wire.PEOPLE_NAMES_PAGE, after: tuple[int, int] | None = None
+    ) -> list[dict[str, Any]]:
+        """The next people to ask TMDB about, as ``{id, tmdb_id, credits}``.
+
+        ``after`` is ``(credits, id)`` of the last one handled; a person whose
+        lookup failed is still in the queue, so the caller pages past them.
+        """
+        params: dict[str, Any] = {"limit": limit}
+        if after is not None:
+            params["after_credits"], params["after_id"] = after
+        rows: list[dict[str, Any]] = self._json(
+            "GET", "/api/v1/ingest/enrich/people/names/wanted", params=params
+        )
+        return rows
+
+    def store_people_names(self, names: list[dict[str, Any]]) -> dict[str, Any]:
+        """Write what TMDB said about a batch of people."""
+        payload: dict[str, Any] = self._json(
+            "POST", "/api/v1/ingest/enrich/people/names", json={"names": names}
+        )
+        return payload
+
+    def people_names_coverage(self) -> dict[str, Any]:
+        """How many people have a Hebrew name now."""
+        payload: dict[str, Any] = self._json("GET", "/api/v1/ingest/enrich/people/names/coverage")
+        return payload
+
     # -------------------------------------------------------------- imdb bulk
 
     def imdb_wanted(self) -> dict[str, int]:

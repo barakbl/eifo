@@ -262,6 +262,8 @@ class TestPrompt:
         second = run(ChatTools(app).prefix)
         assert first.encode() == second.encode()
         assert len(first) <= PREFIX_BUDGET_CHARS
+        # The Hebrew-name retry rule is fixed text.
+        assert "call find once more with the usual English spelling" in first
         # Nothing that changes between requests: no date, no member.
         assert not re.search(r"\d{4}-\d{2}-\d{2}", first)
         listed = json.loads(first.split("Tools:\n", 1)[1])

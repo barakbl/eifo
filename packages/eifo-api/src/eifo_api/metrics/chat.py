@@ -25,6 +25,7 @@ OUTCOMES = (
     "clarified",
     "declined",
     "empty",
+    "not_found",
     "truncated",
     "exhausted",
     "stopped",

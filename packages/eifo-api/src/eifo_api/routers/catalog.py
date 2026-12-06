@@ -48,7 +48,7 @@ from eifo_api.schemas import (
     TitleDetail,
     TitleSuggestion,
 )
-from eifo_api.search import apply_relevance, apply_text_search, name_match
+from eifo_api.search import apply_relevance, apply_text_search, name_match, people_match
 from eifo_core import taste
 from eifo_core.additions import user_added_ids
 from eifo_core.enums import CreditRole, FetchPhase, FetchStatus, TitleKind
@@ -869,7 +869,7 @@ def _suggest_titles(
 
 
 def _suggest_people(session: Session, query: str, *, limit: int) -> list[PersonSuggestion]:
-    match = name_match(PEOPLE.columns, query)
+    match = people_match(query)
     if match is None:
         return []
 

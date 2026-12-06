@@ -721,3 +721,66 @@ class TestChatTurnDebug:
 
         upgrade(db_url)
         assert self._columns(db_url)["debug"] is True
+
+
+class TestPeopleHebrewNames:
+    """0039 adds Hebrew spellings to people and recreates the people index."""
+
+    def _columns(self, db_url: str) -> dict[str, bool]:
+        engine = create_engine(db_url)
+        try:
+            return {c["name"]: c["nullable"] for c in inspect(engine).get_columns("people")}
+        finally:
+            engine.dispose()
+
+    def _index_columns(self, db_url: str) -> list[str]:
+        engine = create_engine(db_url)
+        try:
+            with engine.connect() as connection:
+                rows = connection.execute(text("PRAGMA table_info(people_fts)")).all()
+            return [row[1] for row in rows]
+        finally:
+            engine.dispose()
+
+    def test_round_trip(self, tmp_path: Path) -> None:
+        db_url = f"sqlite:///{tmp_path / 'names.db'}"
+        upgrade(db_url)
+        columns = self._columns(db_url)
+        assert all(columns[name] for name in ("aliases_he", "search_he", "names_checked_at"))
+        assert self._index_columns(db_url) == ["name_en", "name_he", "aliases_he", "search_he"]
+
+        downgrade(db_url, "0038_chat_notice_seen")
+        columns = self._columns(db_url)
+        assert not {"aliases_he", "search_he", "names_checked_at"} & columns.keys()
+        assert self._index_columns(db_url) == ["name_en", "name_he"]
+
+        upgrade(db_url)
+        assert self._index_columns(db_url) == ["name_en", "name_he", "aliases_he", "search_he"]
+
+    def test_existing_hebrew_names_are_folded_and_indexed(self, tmp_path: Path) -> None:
+        db_url = f"sqlite:///{tmp_path / 'names2.db'}"
+        upgrade(db_url, "0038_chat_notice_seen")
+        engine = create_engine(db_url)
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "INSERT INTO people (id, name_he, created_at, updated_at) "
+                        "VALUES (1, 'פרנקלין', '2026-12-01', '2026-12-01')"
+                    )
+                )
+        finally:
+            engine.dispose()
+
+        upgrade(db_url)
+        engine = create_engine(db_url)
+        try:
+            with engine.connect() as connection:
+                folded = connection.execute(text("SELECT search_he FROM people")).scalar()
+                found = connection.execute(
+                    text("SELECT rowid FROM people_fts WHERE people_fts MATCH '\"פרנקלינ\"'")
+                ).all()
+        finally:
+            engine.dispose()
+        assert folded == "פרנקלינ"
+        assert [row[0] for row in found] == [1]

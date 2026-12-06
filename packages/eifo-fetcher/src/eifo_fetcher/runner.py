@@ -13,6 +13,8 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
+
 from eifo_core.enums import FetchPhase, FetchStatus
 from eifo_core.settings import Settings
 from eifo_core.types import utcnow
@@ -28,6 +30,7 @@ from eifo_fetcher.enrichers.seret_index import IndexResult, SeretIndexer
 from eifo_fetcher.http import HttpClient
 from eifo_fetcher.images import ImageFetcher, ImageResult
 from eifo_fetcher.ingest import IngestClient, IngestError
+from eifo_fetcher.people_names import fill_people_names, tmdb_rate
 from eifo_fetcher.pipeline import SyncResult, sync_source
 from eifo_fetcher.prefetch import FetchUnit, Prefetcher
 from eifo_fetcher.providers import (
@@ -368,6 +371,9 @@ def enrich_all(
     ctx = FetchContext(source_key="enrich", http=http, settings=settings)
     tally = enrich_titles(api, enrichers, ctx, settings, force=force, limit=limit)
 
+    if not wanted and "people-names" not in skipped:
+        _people_names_pass(settings, http, api, tally)
+
     if not skip_imdb:
         _imdb_pass(http, api, tally)
 
@@ -378,6 +384,36 @@ def enrich_all(
         tally.aggregates_computed,
     )
     return tally
+
+
+def _people_names_pass(
+    settings: Settings, http: HttpClient, api: IngestClient, tally: EnrichResultTally
+) -> None:
+    """Ask TMDB for the Hebrew names of the next few people, after the titles.
+
+    Bounded by `[enrich] people_names_per_run`, and its failure is recorded, not
+    raised: it is one optional step among several, and the ratings the run has
+    just written should not be lost to it.
+    """
+    per_run = settings.enrich.people_names_per_run
+    if per_run < 1 or settings.tmdb_api_key is None:
+        return
+    tmdb = TmdbClient(
+        http, settings.tmdb_api_key.get_secret_value(), rate_limit_rps=tmdb_rate(settings)
+    )
+    try:
+        names = fill_people_names(api, tmdb, limit=per_run)
+    except (IngestError, httpx.HTTPError) as exc:
+        logger.warning("could not fill in people's Hebrew names: %s", exc)
+        tally.errors.append(f"people-names: {exc}")
+        return
+    logger.info(
+        "people names: %d asked, %d got a Hebrew name, %d failed",
+        names.asked,
+        names.named,
+        names.failed,
+    )
+    tally.errors.extend(f"people-names: {error}" for error in names.errors[:5])
 
 
 def _imdb_pass(http: HttpClient, api: IngestClient, tally: EnrichResultTally) -> None:

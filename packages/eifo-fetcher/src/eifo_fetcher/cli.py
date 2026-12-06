@@ -47,6 +47,7 @@ from eifo_fetcher.enrichers.seret_index import SERET_KEY
 from eifo_fetcher.http import HttpClient
 from eifo_fetcher.ingest import IngestError
 from eifo_fetcher.lock import AlreadyRunningError, single_flight
+from eifo_fetcher.people_names import describe_coverage, fill_people_names, tmdb_rate
 from eifo_fetcher.registry import (
     declared_sources,
     discover_plugins,
@@ -153,6 +154,19 @@ def build_parser() -> argparse.ArgumentParser:
         "repair-names", help="re-ask TMDB for names stored in the wrong script"
     )
     repair.add_argument("--limit", type=int, default=None, help="stop after N titles")
+
+    people_names = subcommands.add_parser(
+        "people-names",
+        help="fill in people's Hebrew names from TMDB (resumable backfill)",
+        description=(
+            "Asks TMDB for the Hebrew name and other Hebrew spellings of every person "
+            "not yet asked, people with the most credits on Israeli services first, at "
+            "the TMDB pace in [tmdb] rate_limit_rps (or [enrich.rate_limits] tmdb). A "
+            "Hebrew name already stored is never replaced. Progress is saved per batch, "
+            "so an interrupted run resumes where it stopped."
+        ),
+    )
+    people_names.add_argument("--limit", type=int, default=None, help="stop after N people")
 
     rematch = subcommands.add_parser(
         "rematch", help="give titles that never matched TMDB another, smarter try"
@@ -564,6 +578,37 @@ def _cmd_repair_names(args: argparse.Namespace, settings: Settings) -> int:
     except IngestError as exc:
         return _refused(exc)
     return EXIT_PARTIAL if tally.errors else EXIT_OK
+
+
+def _cmd_people_names(args: argparse.Namespace, settings: Settings) -> int:
+    """The one-off backfill of Hebrew names, and a report of how far it got."""
+    settings.require("tmdb_api_key")
+    assert settings.tmdb_api_key is not None
+    try:
+        with (
+            single_flight(settings),
+            HttpClient() as http,
+            phase_client(settings, FetchPhase.ENRICH) as api,
+        ):
+            tmdb = TmdbClient(
+                http,
+                settings.tmdb_api_key.get_secret_value(),
+                rate_limit_rps=tmdb_rate(settings),
+            )
+            tally = fill_people_names(api, tmdb, limit=args.limit)
+            coverage = api.people_names_coverage()
+    except IngestError as exc:
+        return _refused(exc)
+
+    print(
+        f"asked TMDB about {tally.asked} people: {tally.named} got a Hebrew name, "
+        f"{tally.aliased} gained other spellings, {tally.failed} failed (left to retry)"
+    )
+    for line in describe_coverage(coverage):
+        print(line)
+    for error in tally.errors[:10]:
+        logger.error("%s", error)
+    return EXIT_PARTIAL if tally.failed else EXIT_OK
 
 
 def _cmd_rematch(args: argparse.Namespace, settings: Settings) -> int:
@@ -1015,6 +1060,7 @@ _COMMANDS = {
     "enrich": _cmd_enrich,
     "images": _cmd_images,
     "repair-names": _cmd_repair_names,
+    "people-names": _cmd_people_names,
     "rematch": _cmd_rematch,
     "dedupe": _cmd_dedupe,
     "all": _cmd_all,

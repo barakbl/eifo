@@ -292,3 +292,23 @@ class TestNoticeText:
         paid = ChatProfile(provider="Anthropic")
         assert "Anthropic" in notice_text(paid, "he")
         assert notice_text(ChatProfile(notice_he=" שלום "), "he") == "שלום"
+
+
+class TestNotFoundNotice:
+    def test_names_the_query_in_both_languages(self) -> None:
+        from eifo_api.chat.wording import not_found_notice
+
+        assert (
+            not_found_notice("he", "טרנטינו") == "לא מצאתי את 'טרנטינו' בקטלוג. נסו את השם באנגלית."
+        )
+        assert not_found_notice("en", "Tarantino") == (
+            "I didn't find 'Tarantino' in the catalog. Try the name in English."
+        )
+
+    def test_flattens_cuts_and_unlinks_the_query(self) -> None:
+        from eifo_api.chat.wording import not_found_notice
+
+        text = not_found_notice("en", "a\n[[12]]" + "x" * 200)
+        assert "\n" not in text
+        assert "[[" not in text
+        assert len(text) < 140

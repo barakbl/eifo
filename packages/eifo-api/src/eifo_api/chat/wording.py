@@ -111,13 +111,30 @@ NOTICES: dict[Lang, dict[str, str]] = {
         "slow": "That took too long, so this is what I have so far.",
         "empty": "I couldn't turn that into a search. Try saying what you'd like to watch.",
         "greeting": "What would you like to watch?",
+        "not_found": "I didn't find '{query}' in the catalog. Try the name in English.",
     },
     "he": {
         "slow": "זה לקח יותר מדי זמן, אז זה מה שיש לי עד עכשיו.",
         "empty": "לא הצלחתי להפוך את זה לחיפוש. נסו לומר מה בא לכם לראות.",
         "greeting": "מה בא לכם לראות?",
+        "not_found": "לא מצאתי את '{query}' בקטלוג. נסו את השם באנגלית.",
     },
 }
+
+#: The longest query echoed back in the not-found notice.
+_QUERY_ECHO_CHARS = 60
+
+
+def not_found_notice(lang: Lang, query: str) -> str:
+    """The notice for a name the catalog does not know, naming ``query``.
+
+    The query is the member's own text echoed back, so it is flattened to one
+    line, stripped of the ``[[`` that marks a title link, and cut short.
+    """
+    flat = " ".join(query.replace("[[", "").replace("]]", "").replace("'", "").split())
+    if len(flat) > _QUERY_ECHO_CHARS:
+        flat = flat[: _QUERY_ECHO_CHARS - 1].rstrip() + "…"
+    return NOTICES[lang]["not_found"].format(query=flat)
 
 
 #: The first-use notice when the profile brings none. ``{provider}`` is filled in.

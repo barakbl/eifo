@@ -29,6 +29,7 @@ import sqlalchemy as sa
 from sqlalchemy import ColumnElement, Select, text
 
 from eifo_core.enums import RatingProvider
+from eifo_core.hebrew import fold_he
 from eifo_core.models import ExternalRating, Title
 
 #: Words, in any script. Everything else is punctuation as far as search goes.
@@ -286,3 +287,31 @@ def apply_relevance(
         else [tier.desc(), votes.asc(), length.desc()]
     )
     return statement.order_by(*criteria, Title.id)
+
+
+def people_match(query: str) -> str | None:
+    """A MATCH expression over the people index, for English and Hebrew names.
+
+    Every word of the query must match some word of the name, in any position,
+    so a surname alone finds the full name. A Hebrew word is folded the way the
+    stored ``search_he`` is (final letter forms, quote marks), and is looked up
+    only in that column, which holds the name and its other spellings; any
+    other word is looked up in ``name_en``. The last word is a prefix, for
+    search-as-you-type.
+
+    The Hebrew prefix letters that :func:`fts_query` tries do not apply: they
+    exist for title nouns ("the godfather"), and nobody writes a person's name
+    with an article.
+
+    Returns None when there is nothing searchable.
+    """
+    terms = _TOKENS.findall(fold_he(query))[:MAX_TERMS]
+    if not terms:
+        return None
+
+    parts = []
+    for index, term in enumerate(terms):
+        column = "search_he" if _HEBREW.search(term) else "name_en"
+        star = "*" if index == len(terms) - 1 else ""
+        parts.append(f'{column} : "{term}"{star}')
+    return " AND ".join(parts)

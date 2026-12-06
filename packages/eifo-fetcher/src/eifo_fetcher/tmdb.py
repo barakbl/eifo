@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from eifo_core.enums import TitleKind
+from eifo_core.hebrew import has_hebrew
 from eifo_core.items import MEDIA_PATH as _MEDIA_PATH
 from eifo_core.items import TmdbTitle
 from eifo_fetcher.http import HttpClient
@@ -44,7 +46,15 @@ logger = logging.getLogger("eifo.fetch.tmdb")
 
 # TmdbTitle is re-exported: it crosses the wire now, so it lives in core, but
 # every caller here reaches for it beside the client that returns it.
-__all__ = ["TmdbClient", "TmdbTitle"]
+__all__ = ["PersonHebrewNames", "TmdbClient", "TmdbTitle"]
+
+
+@dataclass(frozen=True, slots=True)
+class PersonHebrewNames:
+    """What TMDB knows of a person in Hebrew; both parts may be empty."""
+
+    name_he: str | None = None
+    aliases_he: list[str] = field(default_factory=list)
 
 
 class TmdbClient:
@@ -186,6 +196,42 @@ class TmdbClient:
         if append:
             params["append_to_response"] = append
         return self._get(f"/{_MEDIA_PATH[kind]}/{tmdb_id}", **params)
+
+    def person_names(self, tmdb_id: int) -> PersonHebrewNames:
+        """A person's Hebrew name and other Hebrew spellings, in one request.
+
+        The name is the Hebrew translation's (``/person/{id}/translations``,
+        folded in with ``append_to_response``) when it is written in Hebrew
+        letters, else the first ``also_known_as`` entry that is. Every other
+        entry in Hebrew letters is kept as another spelling. TMDB fills the
+        translation's name with the Latin one when nobody has translated it,
+        which is why the letters are checked.
+        """
+        payload = self._get(f"/person/{tmdb_id}", append_to_response="translations")
+
+        translated: str | None = None
+        translations = payload.get("translations")
+        for entry in (
+            translations.get("translations") if isinstance(translations, dict) else None
+        ) or []:
+            if not isinstance(entry, dict) or entry.get("iso_639_1") != "he":
+                continue
+            data = entry.get("data")
+            name = data.get("name") if isinstance(data, dict) else None
+            if isinstance(name, str) and has_hebrew(name):
+                translated = name.strip()
+                break
+
+        known = [
+            name.strip()
+            for name in payload.get("also_known_as") or []
+            if isinstance(name, str) and has_hebrew(name)
+        ]
+        main = translated or (known[0] if known else None)
+        return PersonHebrewNames(
+            name_he=main,
+            aliases_he=[name for name in known if name != main],
+        )
 
 
 def _parse_title(payload: dict[str, Any], kind: TitleKind) -> TmdbTitle:

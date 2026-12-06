@@ -58,12 +58,14 @@ from eifo_api.chat.wording import (
     decline_match,
     heading,
     is_greeting,
+    not_found_notice,
     pills,
     refine_chips,
     status_label,
     why,
 )
 from eifo_api.metrics import chat as chat_metrics
+from eifo_core.hebrew import fold_he
 from eifo_core.models import ChatConversation
 
 logger = logging.getLogger("eifo.api.chat")
@@ -72,6 +74,10 @@ logger = logging.getLogger("eifo.api.chat")
 TURN_DEADLINE_SECONDS = 45.0
 #: Tool calls one turn may run, over all its steps.
 MAX_TOOL_CALLS = 6
+#: Steps made only of ``find`` calls that do not count toward ``max_steps``: a
+#: name lookup (and one retry in English) should not eat the budget the search
+#: itself needs. Bounded by this, by ``MAX_TOOL_CALLS`` and by the deadline.
+MAX_LOOKUP_STEPS = 2
 #: The longest clarifying question the model may ask in slow mode.
 MAX_QUESTION_CHARS = 200
 
@@ -265,6 +271,9 @@ class _State:
     why: str = ""
     #: Milliseconds each tool call took, by call id (kept only in debug mode).
     tool_ms: dict[str, int] = field(default_factory=dict)
+    #: The last tool call, if it was a ``find`` that found nothing the member
+    #: meant: its query. Cleared by any other call.
+    unfound: str | None = None
 
 
 # --- the loop -------------------------------------------------------------
@@ -364,8 +373,10 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
         )
     explain = False
     try:
-        for step in range(capabilities.max_steps):
-            number = step + 1
+        step = 0  # steps counted against max_steps
+        lookups = 0  # find-only steps, which are not
+        while step < capabilities.max_steps:
+            number = step + lookups + 1  # the model call being made, for the trace
             if not deps.toggle_on():
                 state.outcome = "stopped"
                 state.why = f"the chat toggle went off before step {number}"
@@ -407,12 +418,12 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
             if not got.calls:
                 notice, reason = _plain_reply(got.text, advice, state, inp)
                 if notice is None:
-                    state.outcome = "empty"
+                    state.outcome = "not_found" if state.unfound else "empty"
                     state.why = (
                         f"step {number}: the model made no tool call and its text was "
-                        "not a usable reply \u2192 empty"
+                        f"not a usable reply \u2192 {state.outcome}"
                     )
-                    yield _say(state, NOTICES[lang]["empty"], "notice")
+                    yield _say(state, _empty_notice(state, lang), "notice")
                 else:
                     state.outcome = {"decline": "declined", "question": "clarified"}.get(
                         notice.kind, "answered"
@@ -470,13 +481,19 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                         ms=state.tool_ms.get(call.id, 0),
                     )
             if not listed:
-                continue  # a lookup: the model may use it in the next step
+                # A lookup: the model may use it in the next step.
+                if lookups < MAX_LOOKUP_STEPS and all(c.name == "find" for c, _ in outcomes):
+                    lookups += 1
+                else:
+                    step += 1
+                continue
 
             for call, result in listed:
                 async for event in _show(deps, inp, state, call, result):
                     yield event
             if advice and step + 1 < capabilities.max_steps:
                 explain = True
+                step += 1
                 continue
             state.outcome = "listed"
             state.why = (
@@ -486,9 +503,9 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
             return
         # Every step was a lookup, or the model never got to explain.
         if not state.result_ids:
-            state.outcome = "exhausted"
-            state.why = "every step was a lookup and nothing was listed \u2192 exhausted"
-            yield _say(state, NOTICES[lang]["empty"], "notice")
+            state.outcome = "not_found" if state.unfound else "exhausted"
+            state.why = f"every step was a lookup and nothing was listed \u2192 {state.outcome}"
+            yield _say(state, _empty_notice(state, lang), "notice")
         else:
             state.outcome = "listed"
             state.why = f"max steps reached with {len(state.result_ids)} results"
@@ -631,6 +648,36 @@ async def _run_calls(
     )
 
 
+def _empty_notice(state: _State, lang: Lang) -> str:
+    """Why nothing came of the turn: a name not found, or no search at all."""
+    if state.unfound:
+        return not_found_notice(lang, state.unfound)
+    return NOTICES[lang]["empty"]
+
+
+_MEANT_SHARE = 0.7
+
+
+def _meant(query: str, found: Mapping[str, Any]) -> bool:
+    """Whether a ``find`` result holds a person, or a title the query names."""
+    if found.get("people"):
+        return True
+    wanted = fold_he(query.casefold()).strip()
+    for title in found.get("titles") or []:
+        if not isinstance(title, dict):
+            continue
+        for key in ("name", "name_he"):
+            name = title.get(key)
+            if not isinstance(name, str):
+                continue
+            folded = fold_he(name.casefold()).strip()
+            # The query must be most of the name: "בית טרנטינו-פיק" contains
+            # "טרנטינו" but is not what a member asking for Tarantino meant.
+            if wanted and wanted in folded and len(wanted) >= _MEANT_SHARE * len(folded):
+                return True
+    return False
+
+
 def _json(text: str) -> Mapping[str, Any]:
     try:
         loaded = json.loads(text)
@@ -641,6 +688,11 @@ def _json(text: str) -> Mapping[str, Any]:
 
 def _remember(state: _State, inp: TurnInput, call: ToolCallDone, result: BridgeToolResult) -> None:
     """Note the titles a tool returned: they may now be named and linked."""
+    state.unfound = None
+    if call.name == "find" and not result.is_error:
+        query = call.args.get("query")
+        if isinstance(query, str) and query.strip() and not _meant(query, _json(result.text)):
+            state.unfound = query.strip()
     if result.is_error:
         return
     for card in result.cards:

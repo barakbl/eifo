@@ -134,7 +134,8 @@ class TestTheTarantinoCase:
         assert tool["role"] == "lookup"
         assert not tool["is_error"]
         end = debug_events(events, "end")[0].payload
-        assert end["outcome"] == "empty"
+        # #226: a find that only matched an unrelated title is a miss, not an empty listing.
+        assert end["outcome"] == "not_found"
         assert "step 2" in end["why"]
         assert "no tool call" in end["why"]
         # The end event goes out before ``done``, and the same trace is stored.
@@ -229,10 +230,12 @@ class TestWhy:
         assert debug_events(events, "step")[1].payload["request"]["explain"] is True
 
     def test_exhausted(self, session_factory: Factory) -> None:
+        # Two find-only steps are free (MAX_LOOKUP_STEPS), then max_steps (2) count.
+        body = {"people": [{"id": 1, "name": "Tarantino"}], "titles": []}
         events = run(
             session_factory,
-            [tools_turn(find_call()), tools_turn(find_call())],
-            tarantino_tools(),
+            [tools_turn(find_call()) for _ in range(4)],
+            StubTools({"find": ToolResult(json.dumps(body), [])}),
         )
 
         outcome, why = self.why(events)

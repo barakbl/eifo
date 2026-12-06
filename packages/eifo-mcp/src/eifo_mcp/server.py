@@ -317,6 +317,7 @@ def build_server(client: EifoClient, **options: Any) -> MCPServer:
                 {
                     "id": person["id"],
                     "name": person.get("name_en") or person.get("name_he"),
+                    "name_he": person.get("name_he"),
                     "titles": person.get("credit_count"),
                 }
                 for person in found.get("people") or []

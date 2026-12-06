@@ -103,10 +103,14 @@ TITLES = SearchIndex(
     columns=("name_en", "name_he", "overview_en", "overview_he"),
 )
 
-#: People, searched by name (migration 0014). A person has one name and it is
-#: in one language or the other, so both columns are indexed and nearly every
-#: row fills exactly one of them.
-PEOPLE = SearchIndex(name="people_fts", source="people", columns=("name_en", "name_he"))
+#: People, searched by name (migration 0014; Hebrew spellings and the folded
+#: ``search_he`` column added in 0040). A person has one name in each language
+#: at most; matching goes through ``name_en`` and the folded ``search_he``.
+PEOPLE = SearchIndex(
+    name="people_fts",
+    source="people",
+    columns=("name_en", "name_he", "aliases_he", "search_he"),
+)
 
 INDEXES: tuple[SearchIndex, ...] = (TITLES, PEOPLE)
 

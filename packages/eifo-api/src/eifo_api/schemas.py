@@ -1259,3 +1259,40 @@ class BulkResult(BaseModel):
 
     applied: int
     skipped: list[int] = Field(default_factory=list)
+
+
+class PersonToCheck(BaseModel):
+    """A person TMDB should be asked for Hebrew names, with their place in the queue."""
+
+    id: int
+    tmdb_id: int
+    #: Credits on titles some service offers now; what the queue is ordered by.
+    credits: int
+
+
+class PersonNames(BaseModel):
+    """What TMDB said about one person's name in Hebrew. Empty still means asked."""
+
+    person_id: int
+    name_he: str | None = Field(default=None, max_length=200)
+    aliases_he: list[str] = Field(default_factory=list, max_length=50)
+
+
+class PeopleNames(BaseModel):
+    names: list[PersonNames] = Field(max_length=500)
+
+
+class PeopleNamesOut(BaseModel):
+    checked: int
+    named: int
+    aliased: int
+
+
+class PeopleNamesCoverage(BaseModel):
+    people: int
+    with_name_he: int
+    unchecked: int
+    on_israeli_services: int
+    on_israeli_services_with_name_he: int
+    top: int
+    top_with_name_he: int

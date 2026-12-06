@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import logging
 from base64 import b64decode
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -40,6 +40,10 @@ from eifo_api.schemas import (
     EnrichOutcomeOut,
     EnrichStart,
     ImdbRatings,
+    PeopleNames,
+    PeopleNamesCoverage,
+    PeopleNamesOut,
+    PersonToCheck,
     ProviderDeclaration,
     ProvidersOut,
     RescoreOut,
@@ -69,6 +73,7 @@ from eifo_core.enriching import (
 from eifo_core.enums import FetchPhase, FetchStatus, RatingProvider, TitleKind
 from eifo_core.findings import Rating
 from eifo_core.models import FetchRun, SeretTitle, Source, Title
+from eifo_core.people_names import names_coverage, people_to_check, store_names
 from eifo_core.providers import DeclaredProvider, register_declared_providers
 from eifo_core.seret import SeretEntry, index_status, wake_titles_newly_covered
 from eifo_core.settings import Settings
@@ -353,6 +358,59 @@ def imdb_wanted(
         .limit(limit)
     ).all()
     return [WantedImdb(title_id=title_id, imdb_id=imdb_id) for title_id, imdb_id in rows]
+
+
+@router.get(
+    "/people/names/wanted",
+    response_model=list[PersonToCheck],
+    summary="People whose Hebrew name has not been looked up",
+)
+def people_names_wanted(
+    _admin: AdminDep,
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=wire.MAX_PEOPLE_NAMES_PAGE)] = wire.PEOPLE_NAMES_PAGE,
+    after_credits: Annotated[int | None, Query(ge=0)] = None,
+    after_id: Annotated[int | None, Query(ge=0)] = None,
+) -> list[PersonToCheck]:
+    """The next people to ask TMDB about, most credits on Israeli services first.
+
+    Paged by ``(after_credits, after_id)``, the last person handled: someone
+    whose lookup failed stays in the queue, so asking again without a cursor
+    would hand back the same head.
+    """
+    after = (
+        (after_credits, after_id) if after_credits is not None and after_id is not None else None
+    )
+    return [
+        PersonToCheck(id=p.id, tmdb_id=p.tmdb_id, credits=p.credits)
+        for p in people_to_check(session, limit=limit, after=after)
+    ]
+
+
+@router.post(
+    "/people/names",
+    response_model=PeopleNamesOut,
+    summary="Store the Hebrew names TMDB gave",
+)
+def people_names_store(
+    _admin: AdminDep, _csrf: CsrfDep, session: SessionDep, body: PeopleNames
+) -> PeopleNamesOut:
+    """Write names found by the fetcher; a Hebrew name already held is kept."""
+    stored = store_names(
+        session, [(entry.person_id, entry.name_he, entry.aliases_he) for entry in body.names]
+    )
+    session.commit()
+    return PeopleNamesOut(checked=stored.checked, named=stored.named, aliased=stored.aliased)
+
+
+@router.get(
+    "/people/names/coverage",
+    response_model=PeopleNamesCoverage,
+    summary="How many people have a Hebrew name",
+)
+def people_names_coverage(_admin: AdminDep, session: SessionDep) -> PeopleNamesCoverage:
+    coverage = names_coverage(session)
+    return PeopleNamesCoverage(**asdict(coverage))
 
 
 @router.post("/imdb/ratings", response_model=EnrichChunkOut, summary="Store bulk IMDb ratings")

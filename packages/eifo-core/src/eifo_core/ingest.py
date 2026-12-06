@@ -539,3 +539,9 @@ class WireError(ValueError):
     can fix it, and "invalid payload" would leave them reading their own code to
     find out which field.
     """
+
+
+#: People asked about per request, and the most a request may carry, when
+#: filling in Hebrew names. Small answers; the pace is TMDB's, not ours.
+PEOPLE_NAMES_PAGE = 200
+MAX_PEOPLE_NAMES_PAGE = 500

@@ -957,6 +957,126 @@ class TestSuggest:
         assert client.get("/api/v1/suggest", params={"q": ""}).status_code == 422
 
 
+class TestSuggestHebrewPeople:
+    """People are found by their Hebrew name, on any word, whatever the final letters."""
+
+    def _seed(self, session_factory: sessionmaker[Session], catalog: Seeded) -> dict[str, int]:
+        with session_factory() as session:
+            quentin = Person(name_en="Quentin Tarantino", name_he="קוונטין טרנטינו")
+            namesake = Person(name_en="Other Tarantino", name_he="אחר טרנטינו")
+            franklin = Person(name_en="Ben Franklin", name_he="בן פרנקלין", aliases_he="בנימין")
+            session.add_all([quentin, namesake, franklin])
+            session.flush()
+            for role in (CreditRole.CAST, CreditRole.DIRECTOR):
+                session.add(
+                    Credit(
+                        title_id=catalog.fauda,
+                        person_id=quentin.id,
+                        role=role,
+                        source="tmdb",
+                    )
+                )
+            session.commit()
+            return {"quentin": quentin.id, "namesake": namesake.id, "franklin": franklin.id}
+
+    def _ids(self, client: TestClient, q: str) -> list[int]:
+        body = client.get("/api/v1/suggest", params={"q": q}).json()
+        return [person["id"] for person in body["people"]]
+
+    def test_a_hebrew_surname_alone_finds_the_person(
+        self, client: TestClient, catalog: Seeded, session_factory: sessionmaker[Session]
+    ) -> None:
+        ids = self._seed(session_factory, catalog)
+
+        found = self._ids(client, "טרנטינו")
+
+        assert found[0] == ids["quentin"]
+        assert ids["namesake"] in found
+
+    def test_a_hebrew_full_name_finds_only_that_person(
+        self, client: TestClient, catalog: Seeded, session_factory: sessionmaker[Session]
+    ) -> None:
+        ids = self._seed(session_factory, catalog)
+
+        assert self._ids(client, "קוונטין טרנטינו") == [ids["quentin"]]
+
+    def test_the_hebrew_name_is_returned_for_display(
+        self, client: TestClient, catalog: Seeded, session_factory: sessionmaker[Session]
+    ) -> None:
+        self._seed(session_factory, catalog)
+
+        people = client.get("/api/v1/suggest", params={"q": "טרנטינו"}).json()["people"]
+
+        assert people[0]["name_he"] == "קוונטין טרנטינו"
+
+    def test_the_most_credited_person_comes_first(
+        self, client: TestClient, catalog: Seeded, session_factory: sessionmaker[Session]
+    ) -> None:
+        ids = self._seed(session_factory, catalog)
+
+        people = client.get("/api/v1/suggest", params={"q": "טרנטינו"}).json()["people"]
+
+        assert [p["id"] for p in people][:2] == [ids["quentin"], ids["namesake"]]
+        assert people[0]["credit_count"] == 2
+
+    @pytest.mark.parametrize("typed", ["פרנקלין", "פרנקלינ", "בנ פרנקלינ"])
+    def test_final_letter_forms_do_not_matter(
+        self,
+        client: TestClient,
+        catalog: Seeded,
+        session_factory: sessionmaker[Session],
+        typed: str,
+    ) -> None:
+        ids = self._seed(session_factory, catalog)
+
+        assert self._ids(client, typed) == [ids["franklin"]]
+
+    def test_final_letter_forms_in_the_middle_of_a_typed_prefix(
+        self, client: TestClient, catalog: Seeded, session_factory: sessionmaker[Session]
+    ) -> None:
+        ids = self._seed(session_factory, catalog)
+
+        assert self._ids(client, "בנימי") == [ids["franklin"]]
+        assert self._ids(client, "בנימינ") == [ids["franklin"]]
+
+    def test_another_hebrew_spelling_finds_the_person(
+        self, client: TestClient, catalog: Seeded, session_factory: sessionmaker[Session]
+    ) -> None:
+        ids = self._seed(session_factory, catalog)
+
+        assert self._ids(client, "בנימין") == [ids["franklin"]]
+
+    def test_the_english_name_still_matches(
+        self, client: TestClient, catalog: Seeded, session_factory: sessionmaker[Session]
+    ) -> None:
+        ids = self._seed(session_factory, catalog)
+
+        assert self._ids(client, "Tarantino")[0] == ids["quentin"]
+
+    def test_a_person_written_in_the_database_after_the_fact_is_found(
+        self, client: TestClient, catalog: Seeded, session_factory: sessionmaker[Session]
+    ) -> None:
+        """The folded column is kept by the model, not by whoever wrote the name."""
+        ids = self._seed(session_factory, catalog)
+        with session_factory() as session:
+            person = session.get(Person, ids["franklin"])
+            assert person is not None
+            person.name_he = "בן פרנקלין השני"
+            session.commit()
+
+        assert self._ids(client, "השני") == [ids["franklin"]]
+
+    def test_a_title_with_the_same_words_is_still_returned(
+        self, client: TestClient, catalog: Seeded, session_factory: sessionmaker[Session]
+    ) -> None:
+        self._seed(session_factory, catalog)
+
+        body = client.get("/api/v1/suggest", params={"q": "פאודה"}).json()
+
+        assert body["people"] == []
+        assert body["titles"]
+
+
 class TestRelevance:
     """A search asks a question; the closest match is the answer to it."""
 

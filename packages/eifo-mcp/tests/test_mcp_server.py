@@ -207,8 +207,21 @@ class TestPeopleAndLookup:
         found = call(server, "find", {"query": "Kore"})
 
         assert found["people"] == [
-            {"id": catalog.kore_eda, "name": "Hirokazu Kore-eda", "titles": 3}
+            {
+                "id": catalog.kore_eda,
+                "name": "Hirokazu Kore-eda",
+                "name_he": "הירוקאזו קורה-אדה",
+                "titles": 3,
+            }
         ]
+
+    def test_find_looks_people_up_by_their_hebrew_name(
+        self, server: MCPServer, catalog: Catalog
+    ) -> None:
+        found = call(server, "find", {"query": "קורה"})
+
+        assert [person["id"] for person in found["people"]] == [catalog.kore_eda]
+        assert found["people"][0]["name_he"] == "הירוקאזו קורה-אדה"
 
     def test_a_directors_work_with_where_to_watch(
         self, server: MCPServer, catalog: Catalog

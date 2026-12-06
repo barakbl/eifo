@@ -135,6 +135,10 @@ class EnrichConfig(BaseModel):
     retry_error_days: int = 1
     #: Ceiling on those doublings, so nothing is written off for good.
     retry_max_days: int = 365
+    #: People whose Hebrew name TMDB is asked for per nightly enrich, most
+    #: credits on Israeli services first. 0 turns the step off; the one-off
+    #: backfill is `eifo-fetch people-names`.
+    people_names_per_run: int = 200
     #: Providers switched off, by enricher key.
     disabled: list[str] = Field(default_factory=list)
     #: Providers switched on that are otherwise off by default.

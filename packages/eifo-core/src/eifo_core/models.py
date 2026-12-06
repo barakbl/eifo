@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     false,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -42,6 +43,7 @@ from eifo_core.enums import (
     TitleKind,
     TokenScope,
 )
+from eifo_core.hebrew import search_text
 from eifo_core.types import UtcDateTime, utcnow
 
 
@@ -224,6 +226,16 @@ class Person(TimestampMixin, Base):
     tmdb_id: Mapped[int | None] = mapped_column(Integer, unique=True)
     name_en: Mapped[str | None] = mapped_column(String(200))
     name_he: Mapped[str | None] = mapped_column(String(200))
+    #: Other Hebrew spellings of the name (TMDB's ``also_known_as``), joined
+    #: with ``" | "``. Searched, never shown in place of ``name_he``.
+    aliases_he: Mapped[str | None] = mapped_column(Text)
+    #: ``name_he`` and ``aliases_he``, folded by ``eifo_core.hebrew.fold_he``
+    #: and kept in step by a mapper event. This is what the people index
+    #: searches in Hebrew, because FTS5 cannot fold final letter forms itself.
+    search_he: Mapped[str | None] = mapped_column(Text)
+    #: When TMDB was last asked for this person's Hebrew names. Null means not
+    #: yet, which is what makes the backfill resumable.
+    names_checked_at: Mapped[dt.datetime | None] = mapped_column(UtcDateTime)
     profile_source_url: Mapped[str | None] = mapped_column(String(1000))
 
     credits: Mapped[list[Credit]] = relationship(
@@ -238,6 +250,13 @@ class Person(TimestampMixin, Base):
 
     def __repr__(self) -> str:
         return f"<Person {self.id} {self.display_name!r}>"
+
+
+@event.listens_for(Person, "before_insert")
+@event.listens_for(Person, "before_update")
+def _fold_person_names(_mapper: Any, _connection: Any, person: Person) -> None:
+    """Keep ``search_he`` the folded form of the Hebrew names, whoever wrote them."""
+    person.search_he = search_text(person.name_he, person.aliases_he)
 
 
 class Credit(Base):

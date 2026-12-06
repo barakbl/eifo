@@ -38,7 +38,10 @@ SHORT_DESCRIPTIONS: dict[str, str] = {
         "Find titles by any mix of filters, best first. "
         'services=["mine"] is the member\'s own; skip="listed" hides what they saw or saved.'
     ),
-    "find": "Look up a title or a person by name to get its id.",
+    "find": (
+        "Look up a title or a person by name to get its id. People are found by "
+        "name; a Hebrew name may need the usual English spelling."
+    ),
     "similar_to": "Titles like one title_id, each with what it shares.",
     "recommendations": "Picks from the member's favourites, available now and unseen.",
     "taste_profile": "What the member's ratings say they like and dislike.",
@@ -64,6 +67,9 @@ and similar_to, then say in one short line per pick why it fits, citing their \
 own ratings. At most three picks.
 - Mention a title only as [[id]], with an id from a tool result. Never write a \
 title's name without its [[id]]. Use find to get an id.
+- People are found by name. If a Hebrew name finds no person, call find once \
+more with the usual English spelling (טרנטינו → Quentin Tarantino) before \
+giving up.
 - Defaults: the member's own services (services=["mine"]), available now, \
 skip="listed" when recommending.
 - If something is ambiguous, ask one short question.

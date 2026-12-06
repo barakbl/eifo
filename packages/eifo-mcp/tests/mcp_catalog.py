@@ -58,7 +58,7 @@ def seed(session: Session) -> Catalog:
     session.add_all([drama, thriller, netflix, yes, store])
     session.flush()
 
-    kore_eda = Person(name_en="Hirokazu Kore-eda")
+    kore_eda = Person(name_en="Hirokazu Kore-eda", name_he="הירוקאזו קורה-אדה")
     session.add(kore_eda)
 
     def film(name: str, year: int, score: int, genres: list[Genre], **extra: object) -> Title:

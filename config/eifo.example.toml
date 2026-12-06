@@ -253,6 +253,7 @@ rate_limit_rps = 20
 refresh_days = 14        # ratings older than this are refetched
 hot_refresh_days = 3     # titles currently available somewhere stay fresher
 batch_size = 500         # titles per run, bounding a scheduled enrich
+people_names_per_run = 200  # people whose Hebrew name TMDB is asked for per run (0 = off)
 retry_days = 30          # wait after nobody could rate a title; doubles each time
 retry_error_days = 1     # wait after a provider failed rather than came back empty
 retry_max_days = 365     # ceiling on those doublings
@@ -262,7 +263,8 @@ enabled = []             # providers that are otherwise off by default; "sratim"
 
 # How hard each scraped provider leans on somebody's website, by enricher key.
 # TMDB is absent on purpose: it is an API built to be called and has its own
-# [tmdb] pace. Omit a provider to use its own default - rt 1.0, seret 0.5.
+# [tmdb] pace; `tmdb` here overrides that for the Hebrew-names step only.
+# Omit a provider to use its own default - rt 1.0, seret 0.5.
 [enrich.rate_limits]
 rt = 1.0
 seret = 0.5

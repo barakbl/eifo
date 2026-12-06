@@ -4046,6 +4046,8 @@ button.chip:disabled {
   background: var(--surface);
   font-size: var(--text-sm);
   max-width: 100%;
+  direction: ltr;
+  text-align: left;
 }
 
 .chat-debug__summary {
@@ -4079,12 +4081,41 @@ button.chip:disabled {
   color: var(--fg-muted);
 }
 
+.chat-debug__row {
+  min-width: 0;
+}
+
+.chat-debug__row > p {
+  margin: 0;
+}
+
+.chat-debug__hint {
+  display: block;
+  font-size: var(--text-xs, 0.75rem);
+  color: var(--fg-muted);
+  font-family: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.chat-debug__none {
+  padding: 0 var(--space-3) var(--space-2);
+}
+
+.chat-debug__none > p {
+  margin: 0;
+}
+
 .chat-debug__outcome {
   font-weight: 600;
 }
 
 .chat-debug__tool > summary {
   cursor: pointer;
+}
+
+.chat-debug__toolsummary > .chat-debug__line {
+  display: block;
 }
 
 .chat-debug__label {

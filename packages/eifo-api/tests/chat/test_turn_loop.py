@@ -425,6 +425,73 @@ class TestSlowMode:
         ]
         assert done(events).outcome == "listed"
 
+    def test_like_a_title_by_name_is_one_model_step(
+        self, session_factory: Factory, catalog: Seeded
+    ) -> None:
+        user, conversation = new_member(session_factory)
+        model = FakeChatModel([tools_turn(call("c1", "similar_to", title="Fauda"))])
+        body = {
+            "total": 1,
+            "results": [],
+            "resolved": {"title": "Fauda", "id": catalog.fauda, "year": 2015},
+            "also": [{"id": 99, "name": "Fauda II", "year": 2017}],
+        }
+        tools = StubTools(
+            {"similar_to": ToolResult(json.dumps(body), [card(catalog.foxtrot, "Foxtrot")])}
+        )
+
+        events = asyncio.run(
+            collect(make_deps(session_factory, model, tools), make_input(user, conversation))
+        )
+
+        assert len(model.requests) == 1
+        assert done(events).outcome == "listed"
+        # The tool got the name; everything shown uses the id it resolved to.
+        assert tools.calls[0][2] == {"title": "Fauda"}
+        (results,) = [e for e in events if isinstance(e, Results)]
+        assert results.args == {"title_id": catalog.fauda}
+        assert all(
+            "title" not in chip["args"] and chip["args"]["title_id"] == catalog.fauda
+            for chip in results.refine
+        )
+        assert texts(events)[0].text == "Titles like Fauda"
+
+    def test_a_persons_films_by_name_are_one_model_step(self, session_factory: Factory) -> None:
+        user, conversation = new_member(session_factory)
+        model = FakeChatModel(
+            [tools_turn(call("c1", "search_titles", person="טרנטינו", person_role="director"))]
+        )
+        body = {"total": 1, "results": [], "resolved": {"person": "Quentin Tarantino", "id": 77}}
+        tools = StubTools(
+            {"search_titles": ToolResult(json.dumps(body), [card(5, "Pulp Fiction", 1994)])}
+        )
+
+        events = asyncio.run(
+            collect(make_deps(session_factory, model, tools), make_input(user, conversation))
+        )
+
+        assert len(model.requests) == 1
+        assert done(events).outcome == "listed"
+        (results,) = [e for e in events if isinstance(e, Results)]
+        assert results.args == {"person_role": "director", "person_id": 77}
+        assert results.catalog_href is not None
+        assert all("person" not in chip["args"] for chip in results.refine)
+
+    def test_an_unknown_name_is_not_found(self, session_factory: Factory) -> None:
+        user, conversation = new_member(session_factory)
+        model = FakeChatModel(
+            [tools_turn(call("c1", "similar_to", title="Zzzz")), Turn((TextDelta("Hmm."),))]
+        )
+        body = {"total": 0, "results": [], "not_found": "Zzzz"}
+        tools = StubTools({"similar_to": ToolResult(json.dumps(body), [])})
+
+        events = asyncio.run(
+            collect(make_deps(session_factory, model, tools), make_input(user, conversation))
+        )
+
+        assert not [e for e in events if isinstance(e, Results)]
+        assert done(events).outcome == "not_found"
+
     def test_steps_stop_at_the_profiles_max_steps(self, session_factory: Factory) -> None:
         user, conversation = new_member(session_factory)
         model = FakeChatModel(

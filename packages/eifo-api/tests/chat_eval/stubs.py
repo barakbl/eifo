@@ -163,6 +163,12 @@ def _result(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"total": len(cards), "results": cards}
     if name == "similar_to":
         seed = args.get("title_id")
+        if seed is None and args.get("title"):
+            wanted = str(args["title"])
+            named = [
+                t for t in TITLES if _matches(wanted, t["name"]) or _matches(wanted, t["name_he"])
+            ]
+            seed = named[0]["id"] if named else None
         cards = [c for c in _by_id((1002, 1009, 1010, 1012)) if c["id"] != seed][:3]
         return {"results": [{**c, "shares": ["genres", "director"]} for c in cards]}
     if name == "recommendations":

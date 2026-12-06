@@ -482,6 +482,13 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                 for call in skipped
             ]
             messages += [ToolCall(c.id, c.name, c.args) for c, _ in outcomes]
+            # The model's name-based calls now carry the id they resolved to: pills,
+            # chips and the catalog link use it, so a re-run never resolves again.
+            for index, (call, result) in enumerate(outcomes):
+                fixed_call, note = _resolved_call(call, result)
+                if note is not None:
+                    rewrites[call.id] = note
+                    outcomes[index] = (fixed_call, result)
             # On a slow profile the model (and the debug trace) get a compacted copy;
             # the cards shown to the member are untouched.
             budget = capabilities.max_tool_result_chars
@@ -491,7 +498,11 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
             }
             messages += [ToolResultMessage(c.id, sent[c.id], r.is_error) for c, r in outcomes]
 
-            listed = [(c, r) for c, r in outcomes if c.name in LISTING_TOOLS and not r.is_error]
+            listed = [
+                (c, r)
+                for c, r in outcomes
+                if c.name in LISTING_TOOLS and not r.is_error and not _json(r.text).get("not_found")
+            ]
             for call, result in outcomes:
                 state.tool_log.append({"name": call.name, "args": call.args})
                 before = set(state.allowed) if trace is not None else set()
@@ -716,6 +727,35 @@ def _json(text: str) -> Mapping[str, Any]:
     return loaded if isinstance(loaded, dict) else {}
 
 
+#: Tool argument that holds a name, and the id argument it stands in for.
+_NAME_ARGS: dict[str, tuple[str, str]] = {
+    "similar_to": ("title", "title_id"),
+    "search_titles": ("person", "person_id"),
+}
+
+
+def _resolved_call(call: ToolCallDone, result: BridgeToolResult) -> tuple[ToolCallDone, str | None]:
+    """A name-based call as the id-based call it resolved to, and a note for the trace."""
+    pair = _NAME_ARGS.get(call.name)
+    if pair is None or result.is_error:
+        return call, None
+    name_key, id_key = pair
+    name = call.args.get(name_key)
+    if not isinstance(name, str):
+        return call, None
+    answer = _json(result.text)
+    resolved = answer.get("resolved")
+    if not isinstance(resolved, dict) or not isinstance(resolved.get("id"), int):
+        return call, f"{name!r} \u2192 not found"
+    args = {k: v for k, v in call.args.items() if k != name_key}
+    args[id_key] = resolved["id"]
+    note = f"{name!r} \u2192 {resolved['id']}"
+    also = answer.get("also")
+    if isinstance(also, list) and also:
+        note += f" (also {json.dumps(also, ensure_ascii=False)})"
+    return ToolCallDone(call.id, call.name, args), note
+
+
 def _remember(state: _State, inp: TurnInput, call: ToolCallDone, result: BridgeToolResult) -> None:
     """Note the titles a tool returned: they may now be named and linked."""
     state.unfound = None
@@ -725,6 +765,16 @@ def _remember(state: _State, inp: TurnInput, call: ToolCallDone, result: BridgeT
             state.unfound = query.strip()
     if result.is_error:
         return
+    answer = _json(result.text)
+    not_found = answer.get("not_found")
+    if call.name in _NAME_ARGS and isinstance(not_found, str) and not_found.strip():
+        state.unfound = not_found.strip()
+    resolved = answer.get("resolved")
+    if isinstance(resolved, dict) and isinstance(resolved.get("id"), int):
+        title = resolved.get("title")
+        if call.name == "similar_to" and isinstance(title, str):
+            state.allowed.add(resolved["id"])
+            state.names[resolved["id"]] = title
     for card in result.cards:
         title_id = card.get("id")
         if isinstance(title_id, int):

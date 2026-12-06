@@ -58,6 +58,15 @@ one (up to `max_steps` model steps), not the app's turn loop.
 At least 90% tool and argument accuracy, at least 98% decline accuracy, 0
 invented titles, plain search at most 15 s p50, a two-call turn at most 30 s p50.
 
+## Name-based calls (#237)
+
+`similar_to` takes `title` and `search_titles` takes `person` (a name, he or en;
+the server resolves it), so the `similar` and `people` groups are now one model
+step each: `similar_to {"title": ...}` / `search_titles {"person": ...}`. Before,
+each was two steps (`find`, then the call with an id), the second a whole model
+call only to copy an id. The `two-call` timing now comes from the other groups
+that still look something up first.
+
 ## Model pick on the prod VM
 
 1. `llm` must be at `cpus: 3` (it is in `docker-compose.yml`). Never run

@@ -79,7 +79,7 @@ function tarantino() {
 }
 
 const lines = (node) =>
-  find(node, (n) => /chat-debug__(line|step|outcome|turn)/.test(n.className) || n.tag === "summary").map(
+  find(node, (n) => /chat-debug__(line|step|outcome|turn|summary)\b/.test(n.className)).map(
     (n) => n.textContent,
   );
 
@@ -112,33 +112,89 @@ describe("the lines", () => {
   it("reads like the timeline in the ticket", () => {
     const trace = tarantino();
     assert.equal(
-      debug.stepLine(trace.steps[0], t),
+      debug.stepLine(trace.steps[0]),
       'Model step 1 · 1.9 s · 145 in / 5,764 cached / 29 out → find {"query":"טרנטינו"}',
     );
     assert.equal(
-      debug.toolLine(trace.tools[0], t),
+      debug.toolLine(trace.tools[0]),
       "find · 120 ms → people 0, titles 1: בית טרנטינו-פיק (10765)",
     );
-    assert.match(debug.stepLine(trace.steps[1], t), /→ no tool call$/);
-    assert.match(debug.outcomeLine(trace.end, t), /^Outcome: empty: step 2: the model made no tool call/);
+    assert.match(debug.stepLine(trace.steps[1]), /→ no tool call$/);
+    assert.match(debug.outcomeLine(trace.end), /^Outcome: empty: step 2: the model made no tool call/);
   });
 
   it("shows the model's text when it said something without a call", () => {
     const step = { n: 2, reply: { text: "I  don't\nknow", calls: [] }, tokens: {}, ms: 0 };
-    assert.match(debug.stepLine(step, t), /→ no tool call, text: "I don't know"$/);
+    assert.match(debug.stepLine(step), /→ no tool call, text: "I don't know"$/);
   });
 
   it("names cards, errors and an unfinished turn", () => {
     assert.equal(
-      debug.toolSummary({ cards: 2, card_ids: [1, 2], counts: {}, titles: [] }, t),
+      debug.toolSummary({ cards: 2, card_ids: [1, 2], counts: {}, titles: [] }),
       "2 cards (1, 2)",
     );
-    assert.equal(debug.toolSummary({ is_error: true }, t), "error");
-    assert.equal(debug.outcomeLine(null, t), "The turn is still running…");
+    assert.equal(debug.toolSummary({ is_error: true }), "error");
+    assert.equal(debug.outcomeLine(null), "The turn is still running…");
   });
 
-  it("speaks Hebrew too", () => {
-    assert.match(debug.outcomeLine({ outcome: "empty", why: "x" }, tHe), /^תוצאה: empty: x$/);
+  it("is English whatever the translator says", () => {
+    assert.match(debug.outcomeLine({ outcome: "empty", why: "x" }), /^Outcome: empty: x$/);
+  });
+});
+
+const HEBREW = /[\u0590-\u05ff]/;
+const hints = (node) => find(node, (n) => n.className === "chat-debug__hint").map((n) => n.textContent);
+
+describe("a Hebrew page", () => {
+  it("still gets an English, left-to-right panel", () => {
+    const node = debug.renderDebug(tarantino(), { t: tHe, enabled: true });
+    assert.equal(node.attrs.dir, "ltr");
+    assert.equal(node.attrs.lang, "en");
+    assert.equal(find(node, (n) => n.tag === "summary")[0].textContent, "Debug");
+    // Only catalog data (the query, the title name) may be Hebrew.
+    const own = find(node, (n) => n.tag !== "pre" && !/chat-debug__(line|step)/.test(n.className));
+    for (const n of own) {
+      if (n.children.length === 0 && n.textContent) assert.doesNotMatch(n.textContent, HEBREW);
+    }
+    assert.equal(find(node, (n) => n.tag === "button")[0].textContent, "Copy trace as JSON");
+  });
+
+  it("says Copied / Couldn't copy in English", async () => {
+    const ok = debug.renderDebug(tarantino(), { t: tHe, enabled: true, writeText: async () => {} });
+    await find(ok, (n) => n.tag === "button")[0].listeners.click();
+    assert.equal(find(ok, (n) => n.className === "chat-debug__copied")[0].textContent, "Copied");
+    const bad = debug.renderDebug(tarantino(), {
+      t: tHe,
+      enabled: true,
+      writeText: async () => {
+        throw new Error("x");
+      },
+    });
+    await find(bad, (n) => n.tag === "button")[0].listeners.click();
+    assert.equal(find(bad, (n) => n.className === "chat-debug__copied")[0].textContent, "Couldn't copy");
+  });
+
+  it("has no Hebrew chat.debug strings left", () => {
+    assert.equal(tHe("chat.debug.title"), "chat.debug.title");
+    assert.equal(t("chat.debug.title"), "chat.debug.title");
+  });
+
+  it("describes every kind of row in one sentence", () => {
+    const trace = tarantino();
+    trace.tools.push({ step: 2, name: "find", args: {}, ms: 1, is_error: true, result: "boom" });
+    const all = hints(debug.renderDebug(trace, { t: tHe, enabled: true }));
+    for (const re of [/profile, model and host/, /One call to the model/, /A tool the server ran/, /How the turn ended/, /arguments the model passed/, /raw result/, /without calling a tool/, /tool failed/]) {
+      assert.ok(all.some((h) => re.test(h)), String(re));
+    }
+    const running = hints(debug.renderDebug({ ...tarantino(), end: null }, { t: tHe, enabled: true }));
+    assert.ok(running.some((h) => /still working/.test(h)));
+    const none = hints(debug.renderDebug(null, { t: tHe, enabled: true }));
+    assert.equal(none.length, 1);
+    for (const h of [...all, ...running, ...none]) {
+      assert.ok(h.length > 0);
+      assert.ok(h.split(/[.!?]\s/).length <= 2, h);
+      assert.doesNotMatch(h, HEBREW);
+    }
   });
 });
 

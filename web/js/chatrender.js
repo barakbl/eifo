@@ -145,7 +145,9 @@ export function renderFeedbackSlot(t, onVote = null) {
   const failed = el("span", { class: "chat__fberror", role: "status" });
   const mark = (button, on) => {
     button.setAttribute("aria-pressed", String(on));
-    button.className = on ? "card-action card-action--on" : "card-action";
+    button.className = on
+      ? "card-action card-action--plain card-action--on"
+      : "card-action card-action--plain";
   };
   for (const [value, name, label] of [
     ["up", "thumbUp", t("chat.thumbsUp")],
@@ -155,7 +157,7 @@ export function renderFeedbackSlot(t, onVote = null) {
       "button",
       {
         type: "button",
-        class: "card-action",
+        class: "card-action card-action--plain",
         disabled: !onVote,
         "aria-pressed": "false",
         "aria-label": label,

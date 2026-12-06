@@ -3997,10 +3997,31 @@ input {
   margin-block-end: var(--space-3);
 }
 
+/* The site's `.chip` never wraps (`nowrap`, `flex: none`); chat labels are
+ * sentences, so let them wrap rather than push a 375px page sideways. */
+.chat .chip {
+  white-space: normal;
+  flex: 0 1 auto;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+@media (pointer: coarse) {
+  .chat button.chip {
+    min-block-size: var(--tap);
+  }
+}
+
 button.chip {
   cursor: pointer;
   font: inherit;
   font-size: var(--text-sm);
+}
+
+button.chip:focus-visible {
+  border-color: var(--accent);
+  color: var(--fg);
 }
 
 button.chip:disabled {
@@ -4022,6 +4043,31 @@ button.chip:disabled {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+/* The thumbs sit on the page, not on artwork: themed instead of the poster scrim. */
+.card-action--plain:not(.card-action--on) {
+  color: var(--fg);
+  background: var(--surface);
+  backdrop-filter: none;
+  border-color: var(--line);
+}
+
+.card-action--plain:not(.card-action--on):hover {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+
+.card-action--plain:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (pointer: coarse) {
+  .card-action--plain {
+    inline-size: var(--tap);
+    block-size: var(--tap);
+  }
 }
 
 .chat__fberror {

@@ -8,6 +8,8 @@ hallucinate, and every string is a template in a table keyed by language.
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -22,6 +24,55 @@ DECLINES: dict[Lang, str] = {
     "en": "I can only help you find something to watch on Eifo.",
     "he": "אפשר לשאול אותי רק על מה לראות באיפה.",
 }
+
+#: Words around the decline sentence that still count as "near" (a longer text is no_tool).
+NEAR_DECLINE_CHARS = 200
+
+_QUOTES = "\"'\u201c\u201d\u201e\u2018\u2019\u05f4\u05f3`\u00ab\u00bb"
+_NIQQUD = re.compile("[֑-ׇ]")
+_NOT_WORD = re.compile(r"[^\w\s]", re.UNICODE)
+
+
+def normalise_decline(text: str) -> str:
+    """Text reduced for comparing: no quotes, punctuation, niqqud or case, one space."""
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    for quote in _QUOTES:
+        folded = folded.replace(quote, " ")
+    folded = _NIQQUD.sub("", folded)
+    folded = _NOT_WORD.sub(" ", folded)
+    return " ".join(folded.split())
+
+
+def decline_match(text: str) -> Literal["exact", "near"] | None:
+    """Is this the decline sentence: word for word, or with a few words around it."""
+    bare = text.strip().strip(_QUOTES + " ")
+    if any(bare == sentence for sentence in DECLINES.values()):
+        return "exact"
+    have = normalise_decline(text)
+    for sentence in DECLINES.values():
+        want = normalise_decline(sentence)
+        if want in have and len(have) - len(want) <= NEAR_DECLINE_CHARS:
+            return "near"
+    return None
+
+
+_GREETINGS = frozenset(
+    {
+        "hi", "hello", "hey", "yo", "howdy", "greetings", "good", "morning", "evening",
+        "afternoon", "there", "all", "everyone", "again", "sup", "whats", "up",
+        "שלום", "היי", "הי", "הלו", "אהלן", "בוקר", "טוב", "ערב", "צהריים", "מה",
+        "קורה", "נשמע", "שלומך", "אהלה", "לילה",
+    }
+)  # fmt: skip
+
+
+def is_greeting(text: str) -> bool:
+    """A short text made only of greeting words, and no question."""
+    if "?" in text or "\uff1f" in text:
+        return False
+    words = normalise_decline(text).split()
+    return 0 < len(words) <= 4 and all(word in _GREETINGS for word in words)
+
 
 #: Where a catalog filter lives in the web app.
 CATALOG_PATH = "/#/"
@@ -59,10 +110,12 @@ NOTICES: dict[Lang, dict[str, str]] = {
     "en": {
         "slow": "That took too long, so this is what I have so far.",
         "empty": "I couldn't turn that into a search. Try saying what you'd like to watch.",
+        "greeting": "What would you like to watch?",
     },
     "he": {
         "slow": "זה לקח יותר מדי זמן, אז זה מה שיש לי עד עכשיו.",
         "empty": "לא הצלחתי להפוך את זה לחיפוש. נסו לומר מה בא לכם לראות.",
+        "greeting": "מה בא לכם לראות?",
     },
 }
 

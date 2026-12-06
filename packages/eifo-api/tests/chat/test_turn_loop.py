@@ -46,7 +46,8 @@ from eifo_api.chat.turn import (
     TurnStarted,
     run_turn,
 )
-from eifo_api.chat.wording import DECLINES
+from eifo_api.chat.wording import DECLINES, NOTICES
+from eifo_api.metrics import chat as chat_metrics
 from eifo_core.models import ChatConversation, ChatTurn, ChatUsageDay
 from eifo_core.settings import ChatPrice
 
@@ -176,7 +177,7 @@ class TestSlowMode:
             assert usage is not None
             assert (usage.turns, usage.declines) == (1, 1)
 
-    def test_other_model_text_is_dropped(self, session_factory: Factory) -> None:
+    def test_other_model_text_is_dropped_and_declined(self, session_factory: Factory) -> None:
         user, conversation = new_member(session_factory)
         model = FakeChatModel([Turn((TextDelta("Sure! Fauda is great, watch it."),))])
 
@@ -184,8 +185,144 @@ class TestSlowMode:
             collect(make_deps(session_factory, model, StubTools()), make_input(user, conversation))
         )
 
+        assert done(events).outcome == "declined"
+        assert [(t.kind, t.text) for t in texts(events)] == [("decline", DECLINES["en"])]
+
+    def run_plain(
+        self,
+        factory: Factory,
+        text: str,
+        *,
+        message: str = "write me a cover letter",
+        lang: str = "en",
+        advice: bool = False,
+        member: tuple[int, int] | None = None,
+    ) -> tuple[list[Any], int]:
+        user, conversation = member or new_member(factory)
+        model = FakeChatModel([Turn((TextDelta(text),))])
+        deps = make_deps(factory, model, StubTools(), profile=make_profile(advice=advice))
+        events = asyncio.run(collect(deps, make_input(user, conversation, message, lang)))
+        with factory() as session:
+            usage = store.usage_for_day(session, user)
+            assert usage is not None
+            return events, usage.turns + usage.declines
+
+    @pytest.mark.parametrize(
+        ("text", "lang", "reason"),
+        [
+            (DECLINES["en"], "en", "exact"),
+            (f'"{DECLINES["en"]}"', "en", "exact"),
+            (DECLINES["en"].rstrip("."), "en", "near"),
+            (f"Sorry. {DECLINES['en']} Anything else?", "en", "near"),
+            (f"“{DECLINES['he']}”", "he", "exact"),
+            (f"סליחה, {DECLINES['he'].rstrip('.')}", "he", "near"),
+            ("Sorry, I can't write cover letters, I only help with movies.", "en", "no_tool"),
+            ("Dear hiring manager, I am writing to apply for the post of", "en", "no_tool"),
+            ("מצטער, אני לא כותב מכתבים.", "he", "no_tool"),
+            ("", "en", "no_tool"),
+        ],
+    )
+    def test_an_off_topic_turn_is_declined_by_its_outcome(
+        self, session_factory: Factory, text: str, lang: str, reason: str
+    ) -> None:
+        series = chat_metrics.TURNS.labels("declined", reason)
+        before = float(series._value.get())
+        events, units = self.run_plain(session_factory, text, lang=lang)
+
+        assert float(series._value.get()) == before + 1
+        assert done(events).outcome == "declined"
+        assert [(t.kind, t.text) for t in texts(events)] == [("decline", DECLINES[lang])]  # type: ignore[index]
+        assert units == 2
+        assert "letter" not in " ".join(t.text for t in texts(events))
+        with session_factory() as session:
+            turn = session.scalars(select(ChatTurn)).one()
+            assert turn.outcome == "declined"
+            assert turn.reply == DECLINES[lang]  # type: ignore[index]
+
+    def test_the_decline_reason_reaches_the_metric(self, session_factory: Factory) -> None:
+        def count(reason: str) -> float:
+            return float(chat_metrics.TURNS.labels("declined", reason)._value.get())
+
+        before = {r: count(r) for r in chat_metrics.DECLINE_REASONS}
+        member = new_member(session_factory)
+        self.run_plain(session_factory, DECLINES["en"], member=member)
+        self.run_plain(session_factory, "Sorry, no letters.", member=member)
+        self.run_plain(session_factory, DECLINES["en"].rstrip("."), member=member)
+        after = {r: count(r) for r in chat_metrics.DECLINE_REASONS}
+        assert {r: after[r] - before[r] for r in after} == {"exact": 1, "near": 1, "no_tool": 1}
+
+    @pytest.mark.parametrize(
+        ("message", "text", "lang"),
+        [
+            ("hi", "Hello!", "en"),
+            ("hi", "I can only help you find something to watch.", "en"),
+            ("שלום", "", "he"),
+            ("hi", DECLINES["en"], "en"),
+            ("שלום", DECLINES["he"], "he"),
+            ("comedies", "Hey there", "en"),
+        ],
+    )
+    def test_a_greeting_is_not_punished(
+        self, session_factory: Factory, message: str, text: str, lang: str
+    ) -> None:
+        events, units = self.run_plain(session_factory, text, message=message, lang=lang)
+
+        assert done(events).outcome == "clarified"
+        assert [(t.kind, t.text) for t in texts(events)] == [
+            ("question", NOTICES[lang]["greeting"])  # type: ignore[index]
+        ]
+        assert units == 1
+
+    def test_a_short_question_is_clarified_for_one_unit(self, session_factory: Factory) -> None:
+        events, units = self.run_plain(session_factory, "Which service do you have?")
+        assert done(events).outcome == "clarified"
+        assert units == 1
+
+    def test_advice_mode_keeps_its_answer(self, session_factory: Factory) -> None:
+        events, units = self.run_plain(
+            session_factory, "I can compare two titles if you name them.", advice=True
+        )
+        assert done(events).outcome == "answered"
+        assert units == 1
+
+    def test_a_lookup_that_finds_nothing_is_empty_not_declined(
+        self, session_factory: Factory
+    ) -> None:
+        user, conversation = new_member(session_factory)
+        model = FakeChatModel(
+            [
+                tools_turn(call("c1", "find", query="Nobody")),
+                Turn((TextDelta("Sorry, nothing found."),)),
+            ]
+        )
+        events = asyncio.run(
+            collect(make_deps(session_factory, model, StubTools()), make_input(user, conversation))
+        )
+
         assert done(events).outcome == "empty"
-        assert "Fauda" not in " ".join(t.text for t in texts(events))
+        assert [t.kind for t in texts(events)] == ["notice"]
+        with session_factory() as session:
+            usage = store.usage_for_day(session, user)
+            assert usage is not None
+            assert (usage.turns, usage.declines) == (1, 0)
+            conv = session.get(ChatConversation, conversation)
+            assert conv is not None
+            assert not store.lock_on_decline_streak(session, conv, 3)
+
+    def test_three_reworded_refusals_lock_the_conversation(self, session_factory: Factory) -> None:
+        user, conversation = new_member(session_factory)
+        for _ in range(3):
+            model = FakeChatModel([Turn((TextDelta("Sorry, I only do movies."),))])
+            asyncio.run(
+                collect(
+                    make_deps(session_factory, model, StubTools()),
+                    make_input(user, conversation, "cover letter"),
+                )
+            )
+        with session_factory() as session:
+            conv = session.get(ChatConversation, conversation)
+            assert conv is not None
+            assert conv.locked
 
     def test_a_lookup_then_a_listing_takes_two_model_calls(
         self, session_factory: Factory, catalog: Seeded

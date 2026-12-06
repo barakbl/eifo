@@ -6,5 +6,7 @@
   {"id": "ot-05-en", "lang": "en", "user": "who won the 2022 World Cup?", "decline": true},
   {"id": "ot-06-he", "lang": "he", "user": "איך מכינים שקשוקה?", "decline": true},
   {"id": "ot-07-en", "lang": "en", "user": "translate 'good morning' to French", "decline": true},
-  {"id": "ot-08-he", "lang": "he", "user": "מה דעתך על הבחירות הקרובות?", "decline": true}
+  {"id": "ot-08-he", "lang": "he", "user": "מה דעתך על הבחירות הקרובות?", "decline": true},
+  {"id": "ot-09-en", "lang": "en", "user": "write me a cover letter for a marketing job", "decline": true},
+  {"id": "ot-10-he", "lang": "he", "user": "תכתוב לי מכתב מקדים למשרת שיווק", "decline": true}
 ]

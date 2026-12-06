@@ -69,7 +69,7 @@ def test_turns_and_busy_rejections_are_counted_without_text(
     assert busy.status_code == 429
     after = scrape(client, app)
 
-    listed = 'eifo_chat_turns_total{outcome="listed"}'
+    listed = 'eifo_chat_turns_total{outcome="listed",reason=""}'
     assert value(after, listed) == value(before, listed) + 1
     rejections = "eifo_chat_busy_rejections_total"
     assert value(after, rejections) == value(before, rejections) + 1
@@ -83,7 +83,7 @@ def test_turns_and_busy_rejections_are_counted_without_text(
     assert chat_lines
     assert not any(SECRET_MESSAGE in line or GOOGLE_EMAIL in line for line in chat_lines)
     labels = {m for line in chat_lines for m in re.findall(r"(\w+)=\"", line)}
-    assert labels <= {"outcome", "profile", "le"}
+    assert labels <= {"outcome", "reason", "profile", "le"}
 
 
 def test_the_runtime_figure_is_absent_while_chat_is_off(client: TestClient, app: FastAPI) -> None:

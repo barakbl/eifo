@@ -35,10 +35,14 @@ OUTCOMES = (
     "failed",
 )
 
+#: Why a turn counted as declined: the exact sentence, the sentence with other words or
+#: punctuation, or no tool call with text that may not be shown. Other outcomes use "".
+DECLINE_REASONS = ("exact", "near", "no_tool")
+
 TURNS = Counter(
     f"{PREFIX}chat_turns",
     "Chat turns, by how they ended.",
-    ("outcome",),
+    ("outcome", "reason"),
     registry=REGISTRY,
 )
 BUSY_REJECTIONS = Counter(
@@ -72,7 +76,11 @@ TOKENS_PER_SECOND = Histogram(
 def prime(settings: Settings) -> None:
     """Give every fixed outcome and configured profile a series at zero."""
     for outcome in OUTCOMES:
-        TURNS.labels(outcome)
+        if outcome == "declined":
+            for reason in DECLINE_REASONS:
+                TURNS.labels(outcome, reason)
+        else:
+            TURNS.labels(outcome, "")
     for key in settings.chat.profiles:
         FIRST_CARDS.labels(key)
         DONE.labels(key)
@@ -82,13 +90,16 @@ def prime(settings: Settings) -> None:
 def observe_turn(
     *,
     outcome: str,
+    decline_reason: str | None = None,
     profile: str,
     first_cards_seconds: float | None,
     done_seconds: float | None,
     output_tokens: int,
 ) -> None:
     """Count one stored turn. ``done_seconds`` is None for a turn the model never ran."""
-    TURNS.labels(outcome if outcome in OUTCOMES else "failed").inc()
+    label = outcome if outcome in OUTCOMES else "failed"
+    reason = decline_reason if decline_reason in DECLINE_REASONS else ""
+    TURNS.labels(label, reason if label == "declined" and reason else "").inc()
     if first_cards_seconds is not None:
         FIRST_CARDS.labels(profile).observe(first_cards_seconds)
     if done_seconds is not None:

@@ -55,7 +55,9 @@ from eifo_api.chat.wording import (
     Lang,
     WhyFacts,
     catalog_href,
+    decline_match,
     heading,
+    is_greeting,
     pills,
     refine_chips,
     status_label,
@@ -251,6 +253,7 @@ class _State:
     usage: Usage = field(default_factory=Usage)
     tool_calls: int = 0
     declined: bool = False
+    decline_reason: str | None = None
     error: Failed | None = None
     requested: float = 0.0
     started: float = 0.0
@@ -402,7 +405,7 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                 return
 
             if not got.calls:
-                notice = _plain_reply(got.text, advice, state, inp)
+                notice, reason = _plain_reply(got.text, advice, state, inp)
                 if notice is None:
                     state.outcome = "empty"
                     state.why = (
@@ -419,6 +422,7 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                         f"{notice.kind} \u2192 {state.outcome}"
                     )
                     state.declined = notice.kind == "decline"
+                    state.decline_reason = reason if state.declined else None
                     state.reply.append(notice.text)
                     yield notice
                 return
@@ -743,24 +747,33 @@ def _grounded(text: str, state: _State, inp: TurnInput, kind: str = "answer") ->
     return Text(cleaned, kind, links)
 
 
-def _plain_reply(text: str, advice: bool, state: _State, inp: TurnInput) -> Text | None:
-    """What the model said without calling a tool, if it may be shown.
+def _plain_reply(
+    text: str, advice: bool, state: _State, inp: TurnInput
+) -> tuple[Text | None, str | None]:
+    """What the model said without calling a tool, and why it is a decline if it is.
 
-    Always allowed: the decline sentence. Slow mode otherwise shows only a short
-    clarifying question; advice mode shows an answer (grounded, plain, cut).
+    The outcome decides a decline, not the wording: a turn with no tool call whose
+    text may not be shown is off-topic, and the member sees the server's sentence.
+    Shown: a short clarifying question, a greeting's prompt, an advice answer.
+    ``None`` (an empty turn) only when an earlier step looked something up.
     """
     cleaned = plain(text)
-    bare = cleaned.strip(" \"'“”")
-    for sentence in DECLINES.values():
-        if bare == sentence:
-            return Text(sentence, "decline")
-    if not cleaned:
-        return None
+    lang = inp.lang
+    match = decline_match(cleaned)
+    if match is not None:
+        if not (state.tool_calls or state.tool_log) and is_greeting(inp.message):
+            # a bare greeting answered with the decline is not off-topic
+            return Text(NOTICES[lang]["greeting"], "question"), None
+        return Text(DECLINES[lang], "decline"), match
     if cleaned.endswith(("?", "\uff1f")) and len(cleaned) <= MAX_QUESTION_CHARS:
-        return _grounded(cleaned, state, inp, "question")
-    if advice:
-        return _grounded(cleaned, state, inp)
-    return None
+        return _grounded(cleaned, state, inp, "question"), None
+    if advice and cleaned:
+        return _grounded(cleaned, state, inp), None
+    if state.tool_calls or state.tool_log:
+        return None, None  # it looked something up and found nothing: on-topic
+    if is_greeting(cleaned) or is_greeting(inp.message):
+        return Text(NOTICES[lang]["greeting"], "question"), None
+    return Text(DECLINES[lang], "decline"), "no_tool"
 
 
 # --- the record -----------------------------------------------------------------------
@@ -816,6 +829,7 @@ def _record(
         lock_on_decline_streak(session, conversation, deps.decline_lock)
         chat_metrics.observe_turn(
             outcome=state.outcome,
+            decline_reason=state.decline_reason,
             profile=deps.profile.key,
             first_cards_seconds=(
                 turn.ms_first_cards / 1000 if turn.ms_first_cards is not None else None

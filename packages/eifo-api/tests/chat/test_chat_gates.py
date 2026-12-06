@@ -264,7 +264,8 @@ class TestDeclines:
         install(env.app, FakeChatModel([decline(), decline(), decline()]))
         conversation = frames(env.post(message="one"))[0][1]["conversation_id"]
         for _ in range(2):
-            assert env.post(message="again", conversation_id=conversation).status_code == 200
+            response = env.post(message="write my cover letter", conversation_id=conversation)
+            assert response.status_code == 200
 
         with env.factory() as session:
             row = session.get(ChatConversation, conversation)

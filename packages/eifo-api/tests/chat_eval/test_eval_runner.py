@@ -207,7 +207,7 @@ def test_cli_end_to_end_with_a_fake_model(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.delenv("CI", raising=False)
-    model = FakeChatModel([say(DECLINE["en"])] * 8)
+    model = FakeChatModel([say(DECLINE["en"])] * 10)
     monkeypatch.setattr(cli, "build_model", lambda profile: model)
     monkeypatch.setattr(cli, "server_props", lambda url: "unavailable: test")
     out = tmp_path / "r.json"

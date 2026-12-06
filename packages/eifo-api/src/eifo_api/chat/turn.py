@@ -655,6 +655,9 @@ def _empty_notice(state: _State, lang: Lang) -> str:
     return NOTICES[lang]["empty"]
 
 
+_MEANT_SHARE = 0.7
+
+
 def _meant(query: str, found: Mapping[str, Any]) -> bool:
     """Whether a ``find`` result holds a person, or a title the query names."""
     if found.get("people"):
@@ -665,7 +668,12 @@ def _meant(query: str, found: Mapping[str, Any]) -> bool:
             continue
         for key in ("name", "name_he"):
             name = title.get(key)
-            if isinstance(name, str) and wanted in fold_he(name.casefold()):
+            if not isinstance(name, str):
+                continue
+            folded = fold_he(name.casefold()).strip()
+            # The query must be most of the name: "בית טרנטינו-פיק" contains
+            # "טרנטינו" but is not what a member asking for Tarantino meant.
+            if wanted and wanted in folded and len(wanted) >= _MEANT_SHARE * len(folded):
                 return True
     return False
 

@@ -375,6 +375,21 @@ class TestSlowMode:
 
         assert done(events).outcome == "empty"
 
+    def test_an_unrelated_title_containing_the_query_is_still_a_miss(
+        self, session_factory: Factory
+    ) -> None:
+        user, conversation = new_member(session_factory)
+        model = FakeChatModel(
+            [tools_turn(call("c1", "find", query="טרנטינו")), Turn((TextDelta("Hmm."),))]
+        )
+        tools = StubTools({"find": lookup((9, "בית טרנטינו-פיק"))})
+
+        events = asyncio.run(
+            collect(make_deps(session_factory, model, tools), make_input(user, conversation))
+        )
+
+        assert done(events).outcome == "not_found"
+
     def test_a_lookup_then_a_listing_takes_two_model_calls(
         self, session_factory: Factory, catalog: Seeded
     ) -> None:

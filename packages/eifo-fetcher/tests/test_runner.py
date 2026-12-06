@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
+import httpx
 import pytest
 from live import LiveApi
 from sqlalchemy import select
@@ -21,9 +22,16 @@ from eifo_fetcher.daemon import _parse_time, run_backfills, run_daemon, run_nigh
 from eifo_fetcher.enrich import EnrichResultTally
 from eifo_fetcher.enrichers.seret_index import IndexResult
 from eifo_fetcher.http import HttpClient
-from eifo_fetcher.ingest import IngestClient
+from eifo_fetcher.ingest import IngestClient, IngestError
 from eifo_fetcher.lock import single_flight
-from eifo_fetcher.runner import enrich_all, enrich_options, sync_all, unknown_enrichers
+from eifo_fetcher.people_names import NamesTally
+from eifo_fetcher.runner import (
+    _people_names_pass,
+    enrich_all,
+    enrich_options,
+    sync_all,
+    unknown_enrichers,
+)
 from eifo_fetcher.sources.base import FetchContext, RawItem, SourceInfo, SourcePlugin
 
 
@@ -1040,3 +1048,110 @@ class TestWhatIsOnOffer:
 
     def test_a_name_nothing_answers_to_is_reported(self, settings: Settings) -> None:
         assert unknown_enrichers(settings, ["rt", "rotten"]) == ["rotten"]
+
+
+class TestThePeopleNamesPassInsideEnrich:
+    """The nightly Hebrew-names step: after the titles, bounded, and never fatal."""
+
+    def _run(
+        self,
+        api: IngestClient,
+        settings: Settings,
+        http: HttpClient,
+        monkeypatch: pytest.MonkeyPatch,
+        **kwargs: Any,
+    ) -> list[str]:
+        """The order in which the title pass and the names pass ran."""
+        order: list[str] = []
+        monkeypatch.setattr("eifo_fetcher.runner.index_seret", lambda *_a, **_k: IndexResult())
+        monkeypatch.setattr(
+            "eifo_fetcher.runner.enrich_titles",
+            lambda *_a, **_k: order.append("titles") or EnrichResultTally(),
+        )
+        monkeypatch.setattr(
+            "eifo_fetcher.runner._people_names_pass",
+            lambda *_a, **_k: order.append("people-names"),
+        )
+        enrich_all(settings, http=http, api=api, limit=0, skip_imdb=True, **kwargs)
+        return order
+
+    def test_it_runs_after_the_title_pass(
+        self,
+        api: IngestClient,
+        settings: Settings,
+        http: HttpClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        assert self._run(api, settings, http, monkeypatch) == ["titles", "people-names"]
+
+    def test_it_can_be_skipped_by_name(
+        self,
+        api: IngestClient,
+        settings: Settings,
+        http: HttpClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        assert self._run(api, settings, http, monkeypatch, skip=["people-names"]) == ["titles"]
+
+    def test_only_narrows_the_run_to_the_named_enricher(
+        self,
+        api: IngestClient,
+        settings: Settings,
+        http: HttpClient,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        assert self._run(api, settings, http, monkeypatch, only=["tmdb"]) == ["titles"]
+
+    def _pass(
+        self,
+        api: IngestClient,
+        http: HttpClient,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        per_run: int = 25,
+        key: str | None = "k",
+        raises: Exception | None = None,
+    ) -> tuple[EnrichResultTally, list[int | None]]:
+        limits: list[int | None] = []
+
+        def fake(_api: IngestClient, _tmdb: object, *, limit: int | None) -> NamesTally:
+            limits.append(limit)
+            if raises is not None:
+                raise raises
+            return NamesTally(asked=2, named=1, failed=1, errors=["boom"])
+
+        monkeypatch.setattr("eifo_fetcher.runner.fill_people_names", fake)
+        settings = Settings(_env_file=None, tmdb_api_key=key)
+        settings.enrich.people_names_per_run = per_run
+        tally = EnrichResultTally()
+        _people_names_pass(settings, http, api, tally)
+        return tally, limits
+
+    def test_the_per_run_limit_is_what_it_asks_for(
+        self, api: IngestClient, http: HttpClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tally, limits = self._pass(api, http, monkeypatch, per_run=7)
+
+        assert limits == [7]
+        assert tally.errors == ["people-names: boom"]
+
+    def test_zero_per_run_or_no_key_asks_nobody(
+        self, api: IngestClient, http: HttpClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self._pass(api, http, monkeypatch, per_run=0)[1] == []
+        assert self._pass(api, http, monkeypatch, key=None)[1] == []
+
+    @pytest.mark.parametrize(
+        "error", [IngestError("down"), httpx.ConnectError("nope")], ids=["ingest", "http"]
+    )
+    def test_a_failure_is_recorded_not_raised(
+        self,
+        api: IngestClient,
+        http: HttpClient,
+        monkeypatch: pytest.MonkeyPatch,
+        error: Exception,
+    ) -> None:
+        tally, _ = self._pass(api, http, monkeypatch, raises=error)
+
+        assert len(tally.errors) == 1
+        assert tally.errors[0].startswith("people-names:")

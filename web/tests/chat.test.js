@@ -244,6 +244,7 @@ describe("chat states and tabs", () => {
     assert.equal(classifyError({ status: 429 }), "quota");
     assert.equal(classifyError({ code: "daily_quota" }), "quota");
     assert.equal(classifyError({ code: "busy" }), "busy");
+    assert.equal(classifyError({ code: "timeout" }), "timeout");
     assert.equal(classifyError({ status: 503 }), "unavailable");
     assert.equal(classifyError({ code: "boom" }), "error");
     assert.equal(classifyError({ status: 409 }), "turnLimit");

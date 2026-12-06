@@ -9,6 +9,7 @@ import pytest
 from eifo_api.chat import (
     ChatModelError,
     ModelRequest,
+    ModelTimeout,
     ModelUnavailable,
     TextDelta,
     Usage,
@@ -112,3 +113,10 @@ def test_it_looks_like_the_primary() -> None:
     model = FallbackModel(primary, second())
     assert model.label == "Primary" and model.capabilities.max_steps == 4
     asyncio.run(model.warm(REQUEST))
+
+
+def test_a_timeout_on_open_still_falls_back() -> None:
+    other = second()
+    model = FallbackModel(Failing(ModelTimeout("slow", 30)), other)
+    parts, _ = asyncio.run(run(model))
+    assert parts == [TextDelta("b")] and model.used is other

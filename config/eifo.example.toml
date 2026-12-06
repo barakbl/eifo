@@ -343,8 +343,14 @@ nightly = "03:00"
 # Which profile everyone uses (a later change may pick one per member).
 active = "local"
 # Seconds to wait on a model: connecting, and for each chunk of its answer
-# (so also for the first byte). Past it the turn ends as "unavailable".
+# (so also for the first byte). Past it the turn ends as "timeout" (a refused
+# connection or a 5xx still ends as "unavailable"). A local model reads new prompt
+# tokens at ~10/s on small hardware, so raise it if a step must read a lot.
 provider_timeout_seconds = 30
+# A turn is cut off this long after it starts running (queue time excluded). It spans
+# several model steps, so it may be shorter than the per-read timeout above, but then
+# that timeout can never fire (startup logs a warning). Keep it >= provider_timeout_seconds.
+turn_deadline_seconds = 45
 # Limits (the defaults are shown). A declined turn counts twice toward the day.
 # daily_turns = 40            # admin_daily_turns = 160; resets at midnight Asia/Jerusalem
 # turns_per_minute = 6
@@ -369,6 +375,11 @@ extra = {}
 # May the model write the explanation step; off for the free local model.
 advice = false
 max_steps = 2
+# The most characters of one tool result the model reads (the cards the member sees are
+# not affected). Over it, the result is compacted (taste_profile keeps its top entries,
+# listings keep id, name, year and score). 0 = unlimited. A slow local model needs this:
+# ~800 chars is ~250 tokens, about 25 s at 10 tokens/s.
+max_tool_result_chars = 800
 
 # A paid profile names its key and prices in micro-dollars per million tokens.
 # Claude through the Anthropic adapter (needs the `chat` extra). `provider` is

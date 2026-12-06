@@ -102,6 +102,15 @@ def startup_check(settings: Settings) -> None:
             raise ChatConfigError(f"chat profile {key!r}: unknown adapter {config.adapter!r}")
     if settings.chat.active not in settings.chat.profiles:
         raise ChatConfigError(f"chat.active {settings.chat.active!r} is not a profile")
+    # Not an error: the deadline spans several steps while the timeout is per read, so a
+    # shorter deadline is legal, and a half-edited config must not stop the app booting.
+    if settings.chat.turn_deadline_seconds < settings.chat.provider_timeout_seconds:
+        logger.warning(
+            "chat turn_deadline_seconds (%g) is shorter than provider_timeout_seconds (%g): "
+            "the provider timeout can never fire, a slow model step ends as truncated",
+            settings.chat.turn_deadline_seconds,
+            settings.chat.provider_timeout_seconds,
+        )
 
 
 def profile_for(member: object | None = None, settings: Settings | None = None) -> Profile:

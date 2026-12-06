@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
@@ -34,7 +35,7 @@ from eifo_api.chat.messages import (
     UserText,
 )
 from eifo_api.chat.messages import ToolResult as ToolResultMessage
-from eifo_api.chat.models.errors import ModelUnavailable
+from eifo_api.chat.models.errors import ModelTimeout, ModelUnavailable
 from eifo_api.chat.models.fake import FakeChatModel, Turn
 from eifo_api.chat.turn import (
     MAX_TOOL_CALLS,
@@ -930,3 +931,102 @@ def test_events_are_json_ready() -> None:
         "lang": "he",
     }
     assert Done("listed", 1, 5).name == "done"
+
+
+class TestSlowModel:
+    """A big tool result on a slow profile, and a model that times out (#231)."""
+
+    def test_the_model_reads_a_compact_result_while_the_cards_stay(
+        self, session_factory: Factory
+    ) -> None:
+        user, conversation = new_member(session_factory)
+        big = json.dumps(
+            {
+                "total": 30,
+                "results": [
+                    {
+                        "id": i,
+                        "name": f"Title {i}",
+                        "year": 2000,
+                        "score": 7.0,
+                        "overview": "x" * 90,
+                    }
+                    for i in range(30)
+                ],
+            }
+        )
+        cards = [card(i, f"Title {i}") for i in range(1, 4)]
+        tools = StubTools({"my_lists": ToolResult(big, cards)})
+        model = FakeChatModel([tools_turn(call("c1", "my_lists")), Turn((), Usage(), "done")])
+        profile = make_profile(max_tool_result_chars=800)
+
+        events = asyncio.run(
+            collect(
+                make_deps(session_factory, model, tools, profile=profile),
+                make_input(user, conversation),
+            )
+        )
+
+        sent = [m for m in model.requests[1].messages if isinstance(m, ToolResultMessage)]
+        assert len(sent) == 1
+        assert len(sent[0].content) <= 800 < len(big)
+        assert "overview" not in sent[0].content
+        json.loads(sent[0].content)
+        assert [e for e in events if isinstance(e, Results)] == []  # not a listing tool
+        assert tools.calls[0][1] == "my_lists"
+
+    def test_without_a_budget_the_model_reads_everything(self, session_factory: Factory) -> None:
+        user, conversation = new_member(session_factory)
+        big = json.dumps({"things": ["x" * 50 for _ in range(60)]})
+        tools = StubTools({"my_lists": ToolResult(big, [])})
+        model = FakeChatModel([tools_turn(call("c1", "my_lists")), Turn((), Usage(), "done")])
+
+        asyncio.run(
+            collect(make_deps(session_factory, model, tools), make_input(user, conversation))
+        )
+
+        sent = [m for m in model.requests[1].messages if isinstance(m, ToolResultMessage)]
+        assert sent[0].content == big
+
+    @pytest.mark.parametrize(
+        ("lang", "text"),
+        [
+            ("en", "That took too long. Try a shorter or more specific request."),
+            ("he", "זה לקח יותר מדי זמן. נסו בקשה קצרה או ספציפית יותר."),
+        ],
+    )
+    def test_a_timeout_is_its_own_outcome_and_notice(
+        self, session_factory: Factory, lang: str, text: str
+    ) -> None:
+        user, conversation = new_member(session_factory)
+
+        class Slow(FakeChatModel):
+            async def stream(self, request: Any) -> Any:
+                raise ModelTimeout("slow", 60)
+
+        events = asyncio.run(
+            collect(
+                make_deps(session_factory, Slow([]), StubTools()),
+                make_input(user, conversation, lang=lang),
+            )
+        )
+
+        failed = events[1]
+        assert isinstance(failed, Failed)
+        assert (failed.code, failed.message) == ("timeout", text)
+        assert done(events).outcome == "timeout"
+        assert [t.outcome for t in stored(session_factory)] == ["timeout"]
+
+    def test_a_refused_connection_is_still_unavailable(self, session_factory: Factory) -> None:
+        user, conversation = new_member(session_factory)
+
+        class Down(FakeChatModel):
+            async def stream(self, request: Any) -> Any:
+                raise ModelUnavailable("refused")
+
+        events = asyncio.run(
+            collect(
+                make_deps(session_factory, Down([]), StubTools()), make_input(user, conversation)
+            )
+        )
+        assert done(events).outcome == "unavailable"

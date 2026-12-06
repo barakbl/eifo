@@ -14,6 +14,7 @@ from anthropic_fakes import anthropic_model_with
 from eifo_api.chat import (
     ChatModelError,
     ModelRequest,
+    ModelTimeout,
     ModelUnavailable,
     ThinkingPart,
     ToolCall,
@@ -210,7 +211,10 @@ def _status(code: int) -> anthropic.APIStatusError:
 def test_errors_are_typed() -> None:
     request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
     assert isinstance(map_error(anthropic.APIConnectionError(request=request)), ModelUnavailable)
-    assert isinstance(map_error(anthropic.APITimeoutError(request=request)), ModelUnavailable)
+    timed_out = map_error(anthropic.APITimeoutError(request=request))
+    assert isinstance(timed_out, ModelTimeout)
+    assert isinstance(map_error(httpx.ReadTimeout("x")), ModelTimeout)
+    assert not isinstance(map_error(anthropic.APIConnectionError(request=request)), ModelTimeout)
     for code in (500, 429, 529):
         assert isinstance(map_error(_status(code)), ModelUnavailable)
     assert type(map_error(_status(400))) is ChatModelError

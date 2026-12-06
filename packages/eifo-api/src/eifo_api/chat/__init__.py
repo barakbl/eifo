@@ -17,7 +17,12 @@ from eifo_api.chat.messages import (
     UserText,
 )
 from eifo_api.chat.models.base import ChatModel, Finish, ModelRequest, ModelStream, ToolSpec
-from eifo_api.chat.models.errors import ChatModelError, ModelOutputError, ModelUnavailable
+from eifo_api.chat.models.errors import (
+    ChatModelError,
+    ModelOutputError,
+    ModelTimeout,
+    ModelUnavailable,
+)
 from eifo_api.chat.profiles import ChatConfigError, Profile, profile_for, startup_check
 
 __all__ = [
@@ -30,6 +35,7 @@ __all__ = [
     "ModelOutputError",
     "ModelRequest",
     "ModelStream",
+    "ModelTimeout",
     "ModelUnavailable",
     "Part",
     "Profile",

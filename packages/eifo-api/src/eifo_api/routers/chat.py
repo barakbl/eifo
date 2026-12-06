@@ -456,6 +456,7 @@ def _prepare(
             ticket=ticket,
             queue_wait_seconds=limits.queue_wait_seconds,
             decline_lock=limits.decline_lock,
+            deadline_seconds=settings.chat.turn_deadline_seconds,
         )
         if debug_on(request, principal):
             with app.state.session_factory() as session:

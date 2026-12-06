@@ -305,6 +305,9 @@ class ChatCapabilities(BaseModel):
     advice: bool = False
     #: How many model steps one turn may take.
     max_steps: int = Field(default=2, ge=1)
+    #: The most characters of one tool result the model is shown; over it, the result is
+    #: compacted (cards are unaffected). 0 is unlimited. Slow local models read ~10 tokens/s.
+    max_tool_result_chars: int = Field(default=0, ge=0)
 
 
 class ChatPrice(BaseModel):
@@ -355,6 +358,10 @@ class ChatConfig(BaseModel):
     #: How long to wait on a model: to connect, and between chunks of its answer
     #: (so also before the first byte).
     provider_timeout_seconds: float = Field(default=30.0, ge=1)
+    #: A turn is cut off this long after it starts running (queue time excluded). It spans
+    #: several model steps, so it may be shorter than the per-read provider timeout, but then
+    #: that timeout can never fire (a startup warning says so).
+    turn_deadline_seconds: float = Field(default=45.0, gt=0)
     profiles: dict[str, ChatProfile] = Field(default_factory=_default_chat_profiles)
     #: Member tier (``free``, ``paid``) to the profile that tier uses. A tier not
     #: listed, or whose profile has no key, gets ``active``.

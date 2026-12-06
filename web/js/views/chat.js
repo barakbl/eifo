@@ -36,6 +36,7 @@ export function classifyError({ code = "", status = 0 } = {}) {
   const c = String(code).toLowerCase();
   if (status === 429 || c.includes("quota") || c.includes("limit")) return "quota";
   if (c.includes("busy") || c.includes("queue_full")) return "busy";
+  if (c.includes("timeout")) return "timeout";
   if (status === 503 || c.includes("unavailable")) return "unavailable";
   return "error";
 }

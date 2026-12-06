@@ -273,6 +273,7 @@ def _delete_conversations(session: Session, ids: list[int]) -> None:
 
 #: Turns the model never saw and that cost the member nothing: they neither fill a
 #: conversation nor break a run of declines.
+#: ("timeout" is not free: the model did run, and for the whole timeout.)
 FREE_OUTCOMES = ("busy", "unavailable")
 
 

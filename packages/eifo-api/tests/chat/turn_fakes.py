@@ -119,7 +119,11 @@ class ProbedModel(FakeChatModel):
 
 
 def make_profile(
-    *, advice: bool = False, max_steps: int = 2, price: ChatPrice | None = None
+    *,
+    advice: bool = False,
+    max_steps: int = 2,
+    price: ChatPrice | None = None,
+    max_tool_result_chars: int = 0,
 ) -> Profile:
     return Profile(
         key="local" if not advice else "strong",
@@ -128,7 +132,9 @@ def make_profile(
         base_url="",
         label="Local" if not advice else "Strong",
         price=price or ChatPrice(),
-        capabilities=ChatCapabilities(advice=advice, max_steps=max_steps),
+        capabilities=ChatCapabilities(
+            advice=advice, max_steps=max_steps, max_tool_result_chars=max_tool_result_chars
+        ),
     )
 
 

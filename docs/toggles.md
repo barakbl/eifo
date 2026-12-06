@@ -80,6 +80,7 @@ and answers `hasFeature(name)`; a failed request means no features.
 | Name | Gates |
 |---|---|
 | `eifo-193-chat` | The chat assistant: `POST /api/v1/me/chat/turns` and `GET /api/v1/me/chat/config`. Created **Off** on deploy; off, both answer 404 (to anonymous callers too), and a turn already running stops at its next step. |
+| `eifo-193-chat-debug` | The chat debug panel: under each answer, an administrator sees the turn's model steps, tool calls, results and why it ended (a `debug` SSE event, and a trace stored on the turn). Created **Off** on deploy. Needs `eifo-193-chat` too, and the caller must be an administrator: a tester who is not one never gets it. Off, nothing extra is sent, stored or logged. |
 
 ## Storage
 

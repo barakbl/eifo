@@ -325,6 +325,7 @@ class TestConfig:
             "profile": "local",
             "turns_left": 40,
             "turns_today": 0,
+            "debug": False,
         }
         assert after.json()["turns_today"] == 1
         assert after.json()["turns_left"] == 39

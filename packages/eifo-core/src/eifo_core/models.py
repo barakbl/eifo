@@ -1126,6 +1126,8 @@ class ChatTurn(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     cost_micro_usd: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     feedback: Mapped[str | None] = mapped_column(String(16))
+    #: The turn's debug trace; written only for an admin with the debug toggle on.
+    debug: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
     conversation: Mapped[ChatConversation] = relationship(back_populates="turns")
 

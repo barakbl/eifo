@@ -4039,6 +4039,81 @@ button.chip:disabled {
   font-size: var(--text-sm);
 }
 
+/* Debug panel (administrators only): a closed disclosure under an answer. */
+.chat-debug {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--surface);
+  font-size: var(--text-sm);
+  max-width: 100%;
+}
+
+.chat-debug__summary {
+  cursor: pointer;
+  padding: var(--space-2) var(--space-3);
+  color: var(--fg-muted);
+}
+
+.chat-debug__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-2);
+  /* A wide line scrolls inside its own box, never the page. */
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.chat-debug__body > * {
+  margin: 0;
+}
+
+.chat-debug__line,
+.chat-debug__turn {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
+  text-align: left;
+}
+
+.chat-debug__turn {
+  color: var(--fg-muted);
+}
+
+.chat-debug__outcome {
+  font-weight: 600;
+}
+
+.chat-debug__tool > summary {
+  cursor: pointer;
+}
+
+.chat-debug__label {
+  margin: var(--space-2) 0 0;
+  color: var(--fg-muted);
+}
+
+.chat-debug__pre {
+  margin: 0;
+  padding: var(--space-2);
+  overflow-x: auto;
+  max-width: 100%;
+  direction: ltr;
+  text-align: left;
+  white-space: pre;
+  user-select: all;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--bg, transparent);
+  border-radius: var(--radius-sm, 0.25rem);
+}
+
+.chat-debug__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+}
+
 .chat__fb {
   display: flex;
   align-items: center;

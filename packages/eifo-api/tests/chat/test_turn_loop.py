@@ -257,6 +257,8 @@ class TestSlowMode:
             ("hi", "Hello!", "en"),
             ("hi", "I can only help you find something to watch.", "en"),
             ("שלום", "", "he"),
+            ("hi", DECLINES["en"], "en"),
+            ("שלום", DECLINES["he"], "he"),
             ("comedies", "Hey there", "en"),
         ],
     )

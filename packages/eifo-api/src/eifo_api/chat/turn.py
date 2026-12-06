@@ -761,6 +761,9 @@ def _plain_reply(
     lang = inp.lang
     match = decline_match(cleaned)
     if match is not None:
+        if not (state.tool_calls or state.tool_log) and is_greeting(inp.message):
+            # a bare greeting answered with the decline is not off-topic
+            return Text(NOTICES[lang]["greeting"], "question"), None
         return Text(DECLINES[lang], "decline"), match
     if cleaned.endswith(("?", "\uff1f")) and len(cleaned) <= MAX_QUESTION_CHARS:
         return _grounded(cleaned, state, inp, "question"), None

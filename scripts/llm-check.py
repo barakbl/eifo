@@ -20,7 +20,7 @@ import urllib.request
 from typing import Any
 
 DEFAULT_BASE_URL = "http://llm:8080/v1"
-DEFAULT_MODEL = "glm-4-9b-0414"
+DEFAULT_MODEL = "qwen3-4b-instruct-2507"
 
 TOOL: dict[str, Any] = {
     "type": "function",

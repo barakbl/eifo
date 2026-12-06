@@ -59,8 +59,8 @@ invented titles, plain search at most 15 s p50, a two-call turn at most 30 s p50
 
 1. `llm` must be at `cpus: 3` (it is in `docker-compose.yml`). Never run
    `eifo-fetch` there.
-2. For each candidate (GLM-4-9B-0414 Q4_K_M, a smaller GLM GGUF with tool calling
-   if one exists, Qwen3-4B with reasoning off): set `EIFO_LLM__MODEL_URL`,
+2. For each candidate (Qwen3-4B-Instruct-2507 Q4_K_M, the default; GLM-4-9B-0414 does not
+   call tools on llama-server, see `docs/ops-llm.md`): set `EIFO_LLM__MODEL_URL`,
    `MODEL_FILE`, `MODEL_SHA256` and the model name as in `docs/ops-llm.md`,
    restart `llm`, wait for `/health`.
 3. Run the eval, from a machine that reaches `http://llm:8080/v1`.

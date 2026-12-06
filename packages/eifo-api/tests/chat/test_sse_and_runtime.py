@@ -171,6 +171,7 @@ class TestRuntime:
 
     def test_startup_without_a_runtime_url_starts_no_warm_up(self, app: FastAPI) -> None:
         model = ProbedModel([True])
+        app.state.settings.chat.profiles["local"].base_url = ""
         app.state.chat_runtime = ChatRuntime(app, model_factory=lambda p: model)
         with TestClient(app):
             pass

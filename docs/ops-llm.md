@@ -6,9 +6,30 @@ the model available and healthy.
 ## What it is
 
 The `llm` compose service runs llama.cpp's `llama-server` (official arm64 image)
-and serves a GLM GGUF over an OpenAI-compatible API at `http://llm:8080/v1`. It
+and serves a GGUF over an OpenAI-compatible API at `http://llm:8080/v1`. It
 is on the internal compose network only (no host port), so only `api` reaches it.
-Model name in requests: `glm-4-9b-0414`. Default model: GLM-4-9B-0414, Q4_K_M.
+Model name in requests: `qwen3-4b-instruct-2507`. Default model:
+Qwen3-4B-Instruct-2507, Q4_K_M. The image is pinned to
+`ghcr.io/ggml-org/llama.cpp:server-b13004` (verified on prod: `--jinja`,
+`--reasoning-budget` and `--cache-reuse` all exist), not the floating `:server`.
+
+Why not GLM-4-9B-0414 (the first default): on prod, `llama-server` (`--jinja`)
+does not parse the way GLM writes a tool call, so no `tool_calls` come back, and
+the model then invents the result. `scripts/llm-check.py` failed with:
+
+```
+get_weather\n{"city": "Tel Aviv"}get_weather\n{"city": "Tel Aviv", "weather": "Sunny"}\nThe current weather in Tel Aviv is Sunny.
+```
+
+The umbrella (#193) had only measured tool calling under Ollama. Qwen3-4B-Instruct-2507
+passes the same check on the same server:
+
+| | GLM-4-9B-0414 | Qwen3-4B-Instruct-2507 |
+|---|---|---|
+| Tool call | none (text) | `get_weather {"city": "Tel Aviv"}`, 2 of 2 |
+| Generation | 3.9 tok/s | 8 tok/s |
+| Check wall time | 10 to 25 s | 2.7 s (10.5 s cold) |
+| RAM | 5.2 GB | 3.6 GB |
 
 Why `llama-server` and not Ollama: on 2026-12-02 we measured on the prod VM that
 Ollama's `glm4:9b` template drops the tools. The model never saw them and made no
@@ -24,8 +45,8 @@ report "unavailable" (ticket 6).
 Prod is 4 x Neoverse-N1, 23 GB RAM, no GPU. `llm` is limited to `cpus: 3` and
 `mem_limit: 10g`, so `api`, `fetcher` and monitoring keep a core. Flags:
 `--jinja --threads 3 --ctx-size 8192 --parallel 1 --reasoning-budget 0
---cache-reuse 256`. `--reasoning-budget 0` turns thinking off (GLM-4-0414 is not
-a thinking model, so this is belt and braces; if the pinned image lacks the flag,
+--cache-reuse 256`. `--reasoning-budget 0` turns thinking off (the Instruct-2507
+model is not a thinking model, so this is belt and braces; if a changed image lacks the flag,
 use `--chat-template-kwargs '{"enable_thinking":false}'`). `--cache-reuse` lets
 the fixed chat prefix be read once rather than every turn.
 
@@ -40,20 +61,16 @@ because compose cannot read TOML, `EIFO_LLM__MODEL_URL`, `EIFO_LLM__MODEL_FILE`,
 `EIFO_LLM__MODEL_SHA256` and `EIFO_LLM__MODEL_NAME` in `.env`. The defaults in
 `docker-compose.yml` and `LlmConfig` are kept equal by a test.
 
-> The sha256 default is empty in this change: it must be copied from the model's
-> Hugging Face file page (the LFS "SHA256" of the file) before first start. The
-> model URL (bartowski `THUDM_GLM-4-9B-0414-GGUF`) was not checked against the
-> live repo either; confirm it resolves.
+The sha256 has a default now (the LFS "SHA256" from the model's Hugging Face
+file page); set `EIFO_LLM__MODEL_SHA256` only when you change the model.
 
-### Image tag and flags (owner to verify)
+### Image tag and flags
 
-The image defaults to the floating `ghcr.io/ggml-org/llama.cpp:server`. Before
-the first deploy, pick a `b####` build tag, set `EIFO_LLM_IMAGE` to it in `.env`,
-and run `docker compose run --rm --entrypoint /app/llama-server llm --help` to
-confirm `--reasoning-budget` and `--cache-reuse` exist. If `--reasoning-budget`
-is missing, replace it with `--chat-template-kwargs '{"enable_thinking":false}'`
-(GLM-4-0414 is not a thinking model, so this is belt and braces). A rejected
-flag makes the container crash-loop under `restart: unless-stopped`.
+The image defaults to the pinned `ghcr.io/ggml-org/llama.cpp:server-b13004`. If you
+move `EIFO_LLM_IMAGE` to another `b####` tag, first run
+`docker compose run --rm --entrypoint /app/llama-server llm --help` to confirm
+`--reasoning-budget` and `--cache-reuse` exist. A rejected flag makes the
+container crash-loop under `restart: unless-stopped`.
 
 `llm-init` runs as root (`user: "0"`) because a fresh named volume is root-owned
 and the curl image's default user cannot write to it; `llm` mounts it read-only.
@@ -75,8 +92,12 @@ absent) and wall time. Exit 0 = ok, 1 = no usable tool call, 2 = server unreacha
 
 ## Chat profile
 
-Chat's `local` profile (mechanism in ticket 2) points at `http://llm:8080/v1`
-with model `glm-4-9b-0414`; see the commented example in `config/eifo.example.toml`.
+Chat's `local` profile must point at `http://llm:8080/v1` with model
+`qwen3-4b-instruct-2507`. With no `[chat]` section it does so by itself: an empty
+`model` or `base_url` on the `local` profile is taken from `[llm]` (`model_name`,
+`base_url`). An `openai` profile with an empty `base_url` is reported as not
+configured; it never falls back to the SDK default, `api.openai.com`. See
+`[chat.profiles.local]` in `config/eifo.example.toml`.
 
 ## Deploy note for the owner
 

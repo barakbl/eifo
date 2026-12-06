@@ -274,9 +274,12 @@ class OpenAICompatModel:
         self.capabilities = profile.capabilities
         self._model = profile.model
         self._extra = dict(profile.extra)
+        if client is None and not profile.base_url.strip():
+            # The SDK would fall back to api.openai.com.
+            raise ValueError(f"chat profile {profile.key!r} has no base_url")
         # One long-lived client per process: the registry builds one model per profile.
         self._client = client or AsyncOpenAI(
-            base_url=profile.base_url or None,
+            base_url=profile.base_url,
             api_key=profile.api_key or _PLACEHOLDER_KEY,
             timeout=httpx.Timeout(timeout_seconds),
             max_retries=0,

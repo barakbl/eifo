@@ -384,7 +384,7 @@ def _extras(args: Mapping[str, Any], lang: Lang, person: str | None) -> list[str
     score = _int(args.get("min_score"))
     if score:
         parts.append(f"scored {score}+" if lang == "en" else f"בציון {score}+")
-    if args.get("person_id") is not None:
+    if args.get("person_id") is not None or args.get("person"):
         who = person or ("that person" if lang == "en" else "האדם הזה")
         directed = args.get("person_role") == "director"
         if lang == "en":
@@ -549,7 +549,7 @@ def pills(tool: str, args: Mapping[str, Any], lang: Lang) -> list[dict[str, str]
     score = _int(args.get("min_score"))
     if score:
         add("score", f"Score {score}+" if lang == "en" else f"ציון {score}+")
-    if args.get("person_id") is not None:
+    if args.get("person_id") is not None or args.get("person"):
         add("person", "A person" if lang == "en" else "אדם מסוים")
     for code in _strings(args.get("countries")):
         add("country", code.upper())

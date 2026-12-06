@@ -48,7 +48,7 @@ their own services unless they ask about others, available now, unseen - \
 each with the favourite it came from. Pass what they asked for (genres for a \
 mood, max_minutes, min_score) rather than filtering the picks afterwards. \
 Judge them against what they asked for; do not just list them.
-- similar_to(title_id) on one of their favourites is the strongest lead: it \
+- similar_to(title_id, or title as a name) on one of their favourites is the strongest lead: it \
 returns titles sharing genres, director and leads, each with why. It already \
 leaves out what they have seen or saved.
 - search_titles narrows by person (a favourite director's id), country, \
@@ -147,9 +147,17 @@ def build_server(client: EifoClient, **options: Any) -> MCPServer:
             int | None,
             Field(description="Only titles this person directed or acted in (id from find)"),
         ] = None,
+        person: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=100,
+                description="Instead of person_id: the person's name, Hebrew or English",
+            ),
+        ] = None,
         person_role: Annotated[
             Literal["director", "cast"] | None,
-            Field(description='With person_id: "director" for what they directed'),
+            Field(description='With a person: "director" for what they directed'),
         ] = None,
         countries: Annotated[
             list[str] | None,
@@ -161,6 +169,16 @@ def build_server(client: EifoClient, **options: Any) -> MCPServer:
         limit: Annotated[int, Field(ge=1, le=MAX_RESULTS)] = 20,
     ) -> dict[str, Any]:
         """Find titles in the catalog by any mix of filters, best first."""
+        if person_id is not None and person is not None:
+            raise EifoError("Give person_id or person (a name), not both.")
+        resolved: dict[str, Any] | None = None
+        also: list[dict[str, Any]] = []
+        if person is not None:
+            best, also = _resolve_person(client, person)
+            if best is None:
+                return {"total": 0, "results": [], "not_found": person}
+            person_id = best["id"]
+            resolved = {"person": best["name"], "id": best["id"]}
         params: dict[str, Any] = {
             "q": query or None,
             "sources": _csv(_service_keys(client, services)),
@@ -180,12 +198,13 @@ def build_server(client: EifoClient, **options: Any) -> MCPServer:
             "page_size": limit,
         }
         page = client.get("/titles", params)
-        return {
+        answer: dict[str, Any] = {
             "total": page.get("total", 0),
             "results": [
                 shaping.title_card(card, client.link(card["id"])) for card in page["items"]
             ],
         }
+        return _with_resolution(answer, resolved, also)
 
     @tool
     def taste_profile() -> dict[str, Any]:
@@ -260,7 +279,17 @@ def build_server(client: EifoClient, **options: Any) -> MCPServer:
 
     @tool
     def similar_to(
-        title_id: int,
+        title_id: Annotated[
+            int | None, Field(description="The title's id (from find); or give title")
+        ] = None,
+        title: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=100,
+                description="Instead of title_id: the title's name, Hebrew or English",
+            ),
+        ] = None,
         services: Services = None,
         type: Literal["movie", "series"] | None = None,
         max_minutes: Annotated[int | None, Field(ge=1, le=1000)] = None,
@@ -273,6 +302,16 @@ def build_server(client: EifoClient, **options: Any) -> MCPServer:
         limit: Annotated[int, Field(ge=1, le=MAX_RESULTS)] = 10,
     ) -> dict[str, Any]:
         """Titles most like this one, each with what it shares (genres, director, leads)."""
+        if (title_id is None) == (title is None):
+            raise EifoError("Give exactly one of title_id or title (a name).")
+        resolved: dict[str, Any] | None = None
+        also: list[dict[str, Any]] = []
+        if title is not None:
+            best, also = _resolve_title(client, title)
+            if best is None:
+                return {"total": 0, "results": [], "not_found": title}
+            title_id = best["id"]
+            resolved = {"title": best["name"], "id": best["id"], "year": best["year"]}
         page = client.get(
             f"/titles/{title_id}/similar",
             {
@@ -285,10 +324,11 @@ def build_server(client: EifoClient, **options: Any) -> MCPServer:
                 "page_size": limit,
             },
         )
-        return {
+        answer: dict[str, Any] = {
             "total": page.get("total", 0),
             "results": [shaping.similar(card, client.link(card["id"])) for card in page["items"]],
         }
+        return _with_resolution(answer, resolved, also)
 
     @tool
     def get_title(title_id: int) -> dict[str, Any]:
@@ -565,6 +605,57 @@ def _compact(answer: Any) -> str:
     roughly doubled the cost of a page of titles for nothing it could use.
     """
     return json.dumps(answer, ensure_ascii=False, separators=(",", ":"))
+
+
+#: How many runners-up a name resolution lists beside the one it took.
+MAX_ALSO = 3
+
+
+def _resolve_title(
+    client: EifoClient, name: str
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """The best title for a name (the lookup `find` uses), and a few runners-up."""
+    found = client.get("/suggest", {"q": name, "limit": 12})
+    titles = [
+        {
+            "id": entry["id"],
+            "name": entry.get("name_en") or entry.get("name_he"),
+            "year": entry.get("year"),
+        }
+        for entry in found.get("titles") or []
+    ]
+    if not titles:
+        return None, []
+    return titles[0], titles[1 : 1 + MAX_ALSO]
+
+
+def _resolve_person(
+    client: EifoClient, name: str
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """The best person for a name (the lookup `find` uses), and a few runners-up."""
+    found = client.get("/suggest", {"q": name, "limit": 12})
+    people = [
+        {
+            "id": entry["id"],
+            "name": entry.get("name_en") or entry.get("name_he"),
+            "titles": entry.get("credit_count"),
+        }
+        for entry in found.get("people") or []
+    ]
+    if not people:
+        return None, []
+    return people[0], people[1 : 1 + MAX_ALSO]
+
+
+def _with_resolution(
+    answer: dict[str, Any], resolved: dict[str, Any] | None, also: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Say which name a lookup took, and who else it might have meant."""
+    if resolved is not None:
+        answer["resolved"] = resolved
+        if also:
+            answer["also"] = also
+    return answer
 
 
 def _csv(values: Any) -> str | None:

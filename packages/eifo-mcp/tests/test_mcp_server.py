@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from eifo_core.models import ApiToken, User
 from eifo_mcp.client import EifoClient
-from eifo_mcp.server import build_server
+from eifo_mcp.server import _resolve_title, _with_resolution, build_server
 from eifo_mcp.shaping import note_text
 
 EXPECTED_TOOLS = {
@@ -369,6 +369,83 @@ class TestTasteAndSimilar:
         found = call(server, "search_titles", {"person_id": catalog.kore_eda, "skip": "watched"})
 
         assert {card["id"] for card in found["results"]} == {catalog.broker, catalog.nobody_knows}
+
+    def test_similar_by_name_in_english_and_hebrew(
+        self, server: MCPServer, catalog: Catalog
+    ) -> None:
+        by_id = call(server, "similar_to", {"title_id": catalog.shoplifters})
+        english = call(server, "similar_to", {"title": "Shoplifters"})
+        hebrew = call(server, "similar_to", {"title": "גנבים"})
+
+        assert english["resolved"] == {
+            "title": "Shoplifters",
+            "id": catalog.shoplifters,
+            "year": 2018,
+        }
+        assert english["results"] == by_id["results"]
+        assert hebrew["resolved"]["id"] == catalog.shoplifters
+        assert "resolved" not in by_id
+
+    def test_similar_with_an_unknown_name_is_a_normal_empty_result(
+        self, server: MCPServer, catalog: Catalog
+    ) -> None:
+        answer = call(server, "similar_to", {"title": "Zzzzqqq"})
+
+        assert answer == {"total": 0, "results": [], "not_found": "Zzzzqqq"}
+
+    @pytest.mark.parametrize("arguments", [{}, {"title_id": 1, "title": "Shoplifters"}])
+    def test_similar_wants_exactly_one_of_id_and_name(
+        self, server: MCPServer, catalog: Catalog, arguments: dict[str, Any]
+    ) -> None:
+        assert "exactly one of title_id or title" in call_error(server, "similar_to", arguments)
+
+    def test_search_by_person_name_in_english_and_hebrew(
+        self, server: MCPServer, catalog: Catalog
+    ) -> None:
+        by_id = call(server, "search_titles", {"person_id": catalog.kore_eda, "skip": "watched"})
+        english = call(server, "search_titles", {"person": "Kore-eda", "skip": "watched"})
+        hebrew = call(server, "search_titles", {"person": "קורה", "skip": "watched"})
+
+        assert english["results"] == by_id["results"]
+        assert hebrew["results"] == by_id["results"]
+        assert english["resolved"] == {"person": "Hirokazu Kore-eda", "id": catalog.kore_eda}
+
+    def test_person_role_works_with_a_name(self, server: MCPServer, catalog: Catalog) -> None:
+        found = call(server, "search_titles", {"person": "Kore", "person_role": "director"})
+
+        assert {card["id"] for card in found["results"]} == {
+            catalog.shoplifters,
+            catalog.broker,
+            catalog.nobody_knows,
+        }
+
+    def test_search_with_an_unknown_person_is_a_normal_empty_result(
+        self, server: MCPServer, catalog: Catalog
+    ) -> None:
+        answer = call(server, "search_titles", {"person": "Zzzzqqq"})
+
+        assert answer == {"total": 0, "results": [], "not_found": "Zzzzqqq"}
+
+    def test_search_rejects_a_person_given_twice(self, server: MCPServer, catalog: Catalog) -> None:
+        error = call_error(server, "search_titles", {"person_id": 1, "person": "Kore"})
+
+        assert "not both" in error
+
+    def test_an_ambiguous_name_takes_the_first_and_lists_the_rest(self) -> None:
+        class Suggest:
+            def get(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+                assert path == "/suggest"
+                return {
+                    "titles": [
+                        {"id": n, "name_en": f"Dune {n}", "year": 2000 + n} for n in range(1, 7)
+                    ]
+                }
+
+        best, also = _resolve_title(Suggest(), "Dune")  # type: ignore[arg-type]
+
+        assert best == {"id": 1, "name": "Dune 1", "year": 2001}
+        assert [entry["id"] for entry in also] == [2, 3, 4]
+        assert _with_resolution({"total": 0}, {"title": "Dune 1", "id": 1}, also)["also"] == also
 
     def test_search_by_country_that_nothing_matches(
         self, server: MCPServer, catalog: Catalog

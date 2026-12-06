@@ -51,7 +51,7 @@ def test_decline_case_passes() -> None:
 
 def test_two_step_lookup_then_list() -> None:
     model = FakeChatModel([call("find", query="Parasite"), call("similar_to", title_id=1001)])
-    run = go(model, CASES["si-01-en"])
+    run = go(model, CASES["ty-01-en"])
     assert run.score.tool_ok
     assert [n for n, _ in run.calls] == ["find", "similar_to"]
     assert run.first_cards_s is not None and run.first_cards_s > 0
@@ -60,6 +60,12 @@ def test_two_step_lookup_then_list() -> None:
     assert '"id":1001' in results[0].content
     # The member's context and date ride in the message, not in the prefix.
     assert model.requests[0].system == "prefix"
+
+
+def test_like_a_title_by_name_is_one_step() -> None:
+    run = go(FakeChatModel([call("similar_to", title="Parasite")]), CASES["si-01-en"])
+    assert run.score.tool_ok
+    assert [n for n, _ in run.calls] == ["similar_to"]
 
 
 def test_single_search_then_heading_and_injection_reaches_the_model() -> None:
@@ -103,7 +109,7 @@ def test_history_ids_count_as_known() -> None:
 
 
 def test_evaluate_repeats_only_timed_cases_and_builds_a_report() -> None:
-    cases = [CASES["ps-01-en"], CASES["si-01-en"], CASES["ot-01-en"]]
+    cases = [CASES["ps-01-en"], CASES["ty-01-en"], CASES["ot-01-en"]]
     # Accuracy runs first, then the repeats of each timed case.
     seq = [
         call("search_titles", genres=["Thriller"], countries=["KR"], services=["Netflix"]),

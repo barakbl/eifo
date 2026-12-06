@@ -185,6 +185,33 @@ describe("renderCards", () => {
     assert.doesNotMatch(node.textContent, /\+\d+ more/);
   });
 
+  it("keeps one button element (so focus survives) and labels it while loading", async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const onMore = async (_results, page) => {
+      await gate;
+      return { cards: many(7, 6), total: 20, page, has_more: true };
+    };
+    const node = chat.renderCards(
+      { pageable: true, cards: many(1, 6), total: 20, catalog_href: null },
+      "en",
+      t,
+      { onMore },
+    );
+    const [button] = buttons(node);
+    const pending = button.listeners.click();
+    assert.equal(buttons(node)[0], button);
+    assert.equal(button.textContent, "Loading…");
+    assert.equal(button.disabled, true);
+    release();
+    await pending;
+    assert.equal(buttons(node)[0], button);
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, "+8 more");
+  });
+
   it("restores the button and says so when a page fails to load", async () => {
     let fail = true;
     const onMore = async (_results, page) => {

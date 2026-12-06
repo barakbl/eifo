@@ -97,7 +97,12 @@ export function renderCards(results, language, t, { actionsFor = null, onMore = 
   let failed = false;
   let loading = false;
   const canPage = results.pageable === true && typeof onMore === "function";
-  const slot = el("p", { class: "chat__more" });
+  const slot = el("p", { class: "chat__more", "aria-live": "polite" });
+  const moreButton = el("button", {
+    class: "button button--quiet",
+    type: "button",
+    onClick: expand,
+  });
 
   const append = (batch) => {
     grid.append(...batch.map((card, index) => build(card, shown + index)));
@@ -142,15 +147,11 @@ export function renderCards(results, language, t, { actionsFor = null, onMore = 
     const reachable = hidden.length > 0 || (canPage && !exhausted);
     const nodes = [];
     if (left > 0 && reachable) {
-      nodes.push(
-        el("button", {
-          class: "button button--quiet",
-          type: "button",
-          text: t("chat.moreN", { count: left }),
-          disabled: loading,
-          onClick: expand,
-        }),
-      );
+      // One button for the life of the listing, so keyboard focus survives a click.
+      moreButton.textContent = loading ? t("chat.loadingMore") : t("chat.moreN", { count: left });
+      moreButton.disabled = loading;
+      moreButton.setAttribute("aria-busy", String(loading));
+      nodes.push(moreButton);
       if (failed) nodes.push(el("span", { class: "chat__moreerror", role: "status", text: t("chat.error") }));
       if (href) nodes.push(el("a", { class: "chat__catalog", href, text: t("chat.openCatalog") }));
     } else if (left > 0 && href) {

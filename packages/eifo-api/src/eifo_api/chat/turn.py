@@ -31,6 +31,7 @@ from eifo_api.chat import facts
 from eifo_api.chat.bridge import ToolResult as BridgeToolResult
 from eifo_api.chat.context import history_messages, user_message
 from eifo_api.chat.cost import cost_micro_usd
+from eifo_api.chat.debug import DebugEvent, DebugTrace
 from eifo_api.chat.grounding import Link, cut, ground, plain
 from eifo_api.chat.messages import (
     Message,
@@ -179,7 +180,7 @@ class Failed:
         return {"code": self.code, "message": self.message}
 
 
-Event = TurnStarted | Queued | Status | Results | Text | Done | Failed
+Event = TurnStarted | Queued | Status | Results | Text | Done | Failed | DebugEvent
 
 _ERROR_MESSAGES: dict[Lang, dict[str, str]] = {
     "en": {
@@ -233,6 +234,8 @@ class TurnDeps:
     decline_lock: int = 3
     deadline_seconds: float = TURN_DEADLINE_SECONDS
     clock: Callable[[], float] = time.monotonic
+    #: The turn's debug trace; set only for an admin with the debug toggle on.
+    debug: DebugTrace | None = None
 
 
 class _Expired(Exception):  # noqa: N818 - control flow, not an error
@@ -255,6 +258,10 @@ class _State:
     #: Ids tools returned in this conversation, and the names to show for them.
     allowed: set[int] = field(default_factory=set)
     names: dict[int, str] = field(default_factory=dict)
+    #: One line on why the turn ended as it did (the debug trace's "why").
+    why: str = ""
+    #: Milliseconds each tool call took, by call id (kept only in debug mode).
+    tool_ms: dict[str, int] = field(default_factory=dict)
 
 
 # --- the loop -------------------------------------------------------------
@@ -276,22 +283,29 @@ async def run_turn(deps: TurnDeps, inp: TurnInput) -> AsyncIterator[Event]:
         except QueueTimeout:
             logger.warning("chat turn gave up waiting in the queue")
             state.outcome = "busy"
+            state.why = f"gave up waiting in the queue after {deps.queue_wait_seconds:g} s"
             state.error = _failure("busy", inp.lang)
         except ModelUnavailable:
             logger.warning("chat model unavailable")
             state.outcome = "unavailable"
+            state.why = "the model was unavailable (ModelUnavailable)"
             state.error = _failure("unavailable", inp.lang)
         except ChatModelError as error:
             logger.warning("chat model failed: %s", error)
             state.outcome = "model_error"
+            state.why = f"the model call failed ({type(error).__name__})"
             state.error = _failure("model_error", inp.lang)
-        except Exception:
+        except Exception as error:
             logger.exception("chat turn failed")
             state.outcome = "failed"
+            state.why = f"the turn raised {type(error).__name__}"
             state.error = _failure("internal", inp.lang)
         _release(deps)  # the slot is free as soon as the model is done
+        end = _finish_trace(deps, state)
         turn_id = _record(deps, inp, state)
         recorded = True
+        if end is not None:
+            yield end
         if state.error is not None:
             yield state.error
         yield Done(state.outcome, turn_id, _ms(state.started or state.requested, deps.clock()))
@@ -300,7 +314,9 @@ async def run_turn(deps: TurnDeps, inp: TurnInput) -> AsyncIterator[Event]:
         if not recorded:
             # Closed from outside: the client went away or the server is stopping.
             state.outcome = state.outcome or "cancelled"
+            state.why = state.why or "the client went away or the server stopped"
             try:
+                _finish_trace(deps, state)
                 _record(deps, inp, state)
             except Exception:
                 logger.exception("recording a cancelled chat turn failed")
@@ -315,6 +331,17 @@ def _failure(code: str, lang: Lang) -> Failed:
     return Failed(code, _ERROR_MESSAGES[lang][code])
 
 
+def _finish_trace(deps: TurnDeps, state: _State) -> DebugEvent | None:
+    """Close the debug trace, if there is one, with the outcome and why."""
+    if deps.debug is None:
+        return None
+    return deps.debug.finish(
+        state.outcome,
+        state.why,
+        _ms(state.started or state.requested, deps.clock()),
+    )
+
+
 def _ms(start: float, end: float) -> int:
     return max(0, int((end - start) * 1000))
 
@@ -327,16 +354,38 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
     advice = capabilities.advice
 
     prefix, specs, messages = await _begin(deps, inp, state)
+    trace = deps.debug
+    if trace is not None:
+        yield trace.begin(
+            ms_queued=_ms(state.requested, state.started), prefix=prefix, tools_offered=len(specs)
+        )
     explain = False
     try:
         for step in range(capabilities.max_steps):
+            number = step + 1
             if not deps.toggle_on():
                 state.outcome = "stopped"
+                state.why = f"the chat toggle went off before step {number}"
                 return
             request = ModelRequest(
                 system=prefix, messages=tuple(messages), tools=() if explain else specs
             )
             got = await _model_step(deps, state, request, deadline)
+            if trace is not None:
+                yield trace.step(
+                    number,
+                    messages=len(request.messages),
+                    tools=len(request.tools),
+                    max_tokens=request.max_output_tokens,
+                    explain=explain,
+                    text=got.text,
+                    calls=[{"id": c.id, "name": c.name, "args": c.args} for c in got.calls],
+                    finish=got.finish,
+                    input_tokens=got.usage.input,
+                    cached_tokens=got.usage.cached_read,
+                    output_tokens=got.usage.output,
+                    ms=got.ms,
+                )
 
             if explain:
                 answer = _grounded(got.text, state, inp)
@@ -344,16 +393,30 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                     state.reply.append(answer.text)
                     yield answer
                     state.outcome = "answered"
+                    state.why = f"step {number}: the explain step produced a grounded answer"
+                else:
+                    state.why = (
+                        f"step {number}: the explain text had nothing groundable to show; "
+                        "the listing stands"
+                    )
                 return
 
             if not got.calls:
                 notice = _plain_reply(got.text, advice, state, inp)
                 if notice is None:
                     state.outcome = "empty"
+                    state.why = (
+                        f"step {number}: the model made no tool call and its text was "
+                        "not a usable reply \u2192 empty"
+                    )
                     yield _say(state, NOTICES[lang]["empty"], "notice")
                 else:
                     state.outcome = {"decline": "declined", "question": "clarified"}.get(
                         notice.kind, "answered"
+                    )
+                    state.why = (
+                        f"step {number}: the model made no tool call; its text was a "
+                        f"{notice.kind} \u2192 {state.outcome}"
                     )
                     state.declined = notice.kind == "decline"
                     state.reply.append(notice.text)
@@ -362,6 +425,7 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
 
             if not deps.toggle_on():
                 state.outcome = "stopped"
+                state.why = f"the chat toggle went off before running the tools of step {number}"
                 return
             room = max(0, MAX_TOOL_CALLS - state.tool_calls)
             run, skipped = got.calls[:room], got.calls[room:]
@@ -386,7 +450,21 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
             listed = [(c, r) for c, r in outcomes if c.name in LISTING_TOOLS and not r.is_error]
             for call, result in outcomes:
                 state.tool_log.append({"name": call.name, "args": call.args})
+                before = set(state.allowed) if trace is not None else set()
                 _remember(state, inp, call, result)
+                if trace is not None:
+                    yield trace.tool(
+                        number,
+                        call_id=call.id,
+                        name=call.name,
+                        args=call.args,
+                        text=result.text,
+                        is_error=result.is_error,
+                        card_ids=[c["id"] for c in result.cards if isinstance(c.get("id"), int)],
+                        listing=call.name in LISTING_TOOLS and not result.is_error,
+                        added=sorted(state.allowed - before),
+                        ms=state.tool_ms.get(call.id, 0),
+                    )
             if not listed:
                 continue  # a lookup: the model may use it in the next step
 
@@ -397,15 +475,22 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                 explain = True
                 continue
             state.outcome = "listed"
+            state.why = (
+                f"step {number}: {', '.join(dict.fromkeys(c.name for c, _ in listed))} "
+                "returned cards, shown to the member"
+            )
             return
         # Every step was a lookup, or the model never got to explain.
         if not state.result_ids:
             state.outcome = "exhausted"
+            state.why = "every step was a lookup and nothing was listed \u2192 exhausted"
             yield _say(state, NOTICES[lang]["empty"], "notice")
         else:
             state.outcome = "listed"
+            state.why = f"max steps reached with {len(state.result_ids)} results"
     except _Expired:
         state.outcome = "truncated"
+        state.why = f"deadline hit after {deps.deadline_seconds:g} s"
         logger.info("chat turn cut off after %.0fs", deps.deadline_seconds)
         yield _say(state, NOTICES[lang]["slow"], "notice")
 
@@ -442,6 +527,10 @@ async def _begin(
 class _Step:
     text: str
     calls: list[ToolCallDone]
+    #: What this step alone used, how it ended and how long it took (debug mode only).
+    usage: Usage = field(default_factory=Usage)
+    finish: str = ""
+    ms: int = 0
 
 
 async def _within[T](awaitable: Awaitable[T], deadline: float, clock: Callable[[], float]) -> T:
@@ -470,9 +559,11 @@ async def _next_part(stream: ModelStream) -> Any:
 async def _model_step(
     deps: TurnDeps, state: _State, request: ModelRequest, deadline: float
 ) -> _Step:
+    began = deps.clock() if deps.debug is not None else 0.0
     stream = await _within(deps.model.stream(request), deadline, deps.clock)
     text: list[str] = []
     calls: list[ToolCallDone] = []
+    finish = ""
     try:
         while True:
             part = await _within(_next_part(stream), deadline, deps.clock)
@@ -489,10 +580,14 @@ async def _model_step(
             cache_write=state.usage.cache_write + usage.cache_write,
             output=state.usage.output + usage.output,
         )
+        if deps.debug is not None:
+            finish = str(stream.stop)
     finally:
         # The member may have left, or the clock run out: either way, let go of the model.
         await stream.aclose()
-    return _Step("".join(text), calls)
+    if deps.debug is None:
+        return _Step("".join(text), calls)
+    return _Step("".join(text), calls, usage, finish, _ms(began, deps.clock()))
 
 
 # --- tools --------------------------------------------------------------------
@@ -506,6 +601,15 @@ async def _safe_call(deps: TurnDeps, call: ToolCallDone) -> BridgeToolResult:
         return BridgeToolResult(f"The {call.name} tool failed.", [], is_error=True)
 
 
+async def _timed_call(deps: TurnDeps, state: _State, call: ToolCallDone) -> BridgeToolResult:
+    """``_safe_call``, noting how long it took (debug mode)."""
+    began = deps.clock()
+    try:
+        return await _safe_call(deps, call)
+    finally:
+        state.tool_ms[call.id] = _ms(began, deps.clock())
+
+
 async def _run_calls(
     deps: TurnDeps, state: _State, calls: list[ToolCallDone], deadline: float
 ) -> list[BridgeToolResult]:
@@ -513,9 +617,12 @@ async def _run_calls(
     if not calls:
         return []
     state.tool_calls += len(calls)
+    run = _timed_call if deps.debug is not None else None
     return list(
         await _within(
-            asyncio.gather(*(_safe_call(deps, call) for call in calls)), deadline, deps.clock
+            asyncio.gather(*(run(deps, state, c) if run else _safe_call(deps, c) for c in calls)),
+            deadline,
+            deps.clock,
         )
     )
 
@@ -673,6 +780,8 @@ def _record(
     """
     now = deps.clock()
     cost = cost_micro_usd(deps.profile.price, state.usage)
+    # Only set when there is a trace: an explicit None would store a JSON null.
+    extra: dict[str, Any] = {"debug": deps.debug.as_json()} if deps.debug is not None else {}
     with deps.session_factory() as session:
         conversation = session.get(ChatConversation, inp.conversation_id)
         if conversation is None:  # deleted while the turn ran
@@ -695,6 +804,7 @@ def _record(
             cached_tokens=state.usage.cached_read,
             output_tokens=state.usage.output,
             cost_micro_usd=cost,
+            **extra,
         )
         record_usage(
             session,

@@ -14,6 +14,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
 from eifo_api.chat import budget, facts, gates
+from eifo_api.chat.debug import DebugTrace
 from eifo_api.chat.instant import (
     MAX_TITLE_CHARS,
     RECIPES,
@@ -65,6 +67,9 @@ logger = logging.getLogger("eifo.api.chat")
 
 #: The toggle that gates every chat route. Created Off on deploy.
 CHAT_TOGGLE = "eifo-193-chat"
+#: Shows an administrator each turn's model steps, tool calls and why it ended.
+#: Created Off on deploy; a member who is not an administrator never gets it.
+CHAT_DEBUG_TOGGLE = "eifo-193-chat-debug"
 #: A ceiling on what is parsed at all; the member's limit is ``chat.max_message_chars``,
 #: answered with 400 in the handler rather than 422 here.
 MAX_BODY_MESSAGE_CHARS = 20_000
@@ -74,6 +79,15 @@ def require_chat_on(request: Request) -> None:
     """404 unless the chat toggle is on for this caller."""
     if not is_on(request, CHAT_TOGGLE):
         raise HTTPException(status_code=404, detail="Not Found")
+
+
+def debug_on(request: Request, principal: PrincipalDep) -> bool:
+    """Whether this caller gets the debug trace: an administrator with the toggle on.
+
+    The admin check comes first, so a member who is not an administrator never
+    touches the debug toggle.
+    """
+    return bool(principal.is_admin and is_on(request, CHAT_DEBUG_TOGGLE))
 
 
 router = APIRouter(tags=["chat"], dependencies=[Depends(require_chat_on)])
@@ -136,6 +150,8 @@ class ChatConfigOut(BaseModel):
     starters: list[StarterOut] = Field(default_factory=list)
     profile: str
     notice: NoticeOut
+    #: Whether the debug panel is shown to this caller (an administrator, toggle on).
+    debug: bool = False
 
 
 def _single_worker(request: Request) -> bool:
@@ -177,6 +193,7 @@ async def chat_config(
         starters=[StarterOut(key=r.key, label=r.label(chat_lang)) for r in RECIPES.values()],
         profile=profile.key,
         notice=notice,
+        debug=debug_on(request, principal),
     )
 
 
@@ -195,6 +212,8 @@ class TurnOut(BaseModel):
     created_at: str
     #: Cards re-fetched from the stored title ids, in order; gone titles are dropped.
     cards: list[dict[str, Any]]
+    #: The turn's debug trace; only ever sent to an administrator with the toggle on.
+    debug: dict[str, Any] | None = None
 
 
 class ConversationDetailOut(BaseModel):
@@ -202,6 +221,8 @@ class ConversationDetailOut(BaseModel):
     title: str | None
     locked: bool
     turns: list[TurnOut]
+    #: Whether the debug panel is on for this caller, so a turn without a trace can say so.
+    debug_enabled: bool = False
 
 
 class DeletedOut(BaseModel):
@@ -240,6 +261,7 @@ async def get_my_conversation(
 ) -> ConversationDetailOut:
     response.headers["Cache-Control"] = "no-store"
     user_id = principal.user.id
+    show_debug = debug_on(request, principal)
     with request.app.state.session_factory() as session:
         try:
             turns = replay(session, user_id, conversation_id)
@@ -268,9 +290,11 @@ async def get_my_conversation(
                         for i in dict.fromkeys(turn.result_ids or [])
                         if isinstance(i, int) and i in found
                     ],
+                    debug=turn.debug if show_debug else None,
                 )
                 for turn in turns
             ],
+            debug_enabled=show_debug,
         )
 
 
@@ -433,6 +457,17 @@ def _prepare(
             queue_wait_seconds=limits.queue_wait_seconds,
             decline_lock=limits.decline_lock,
         )
+        if debug_on(request, principal):
+            with app.state.session_factory() as session:
+                quota_left = gates.turns_left(session, settings, principal, now)
+            deps.debug = DebugTrace(
+                profile=profile.key,
+                model=profile.model,
+                host=urlparse(profile.base_url).hostname or "",
+                lang=lang,
+                deadline_s=deps.deadline_seconds,
+                quota_left=quota_left,
+            )
     except BaseException:
         if ticket is not None:
             ticket.release()
@@ -485,6 +520,9 @@ async def post_turn(
     body: TurnRequest, request: Request, principal: PrincipalDep, _csrf: CsrfDep
 ) -> StreamingResponse:
     """Events: ``turn``, ``queue``, ``status``, ``results``, ``text``, ``done`` and ``error``.
+
+    ``debug`` events (the turn's trace) are sent only to an administrator with the
+    ``eifo-193-chat-debug`` toggle on.
 
     A message that is exactly one title's name skips the model: the title is
     shown at once, with no queue and no quota.

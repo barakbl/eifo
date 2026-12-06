@@ -7,6 +7,7 @@
  * member to an id it invented.
  */
 
+import { renderDebug } from "./chatdebug.js";
 import { cardWithReason, sharedReason } from "./picks.js";
 import { el, icon } from "./ui.js";
 
@@ -197,7 +198,16 @@ export function renderFeedbackSlot(t, onVote = null) {
  */
 export function renderMessage(
   items,
-  { language, t, withFeedback = false, onRefine = null, onVote = null, actionsFor = null },
+  {
+    language,
+    t,
+    withFeedback = false,
+    onRefine = null,
+    onVote = null,
+    actionsFor = null,
+    // `{trace, enabled, open, onToggle}`: set only for an administrator with debug on.
+    debug = null,
+  },
 ) {
   const known = new Set();
   for (const item of items) {
@@ -222,6 +232,7 @@ export function renderMessage(
   return el("article", { class: "chat__msg chat__msg--assistant" }, [
     ...parts,
     withFeedback ? renderFeedbackSlot(t, onVote) : null,
+    debug ? renderDebug(debug.trace ?? null, { t, ...debug }) : null,
   ]);
 }
 

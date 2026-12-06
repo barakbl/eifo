@@ -699,3 +699,25 @@ class TestChatNoticeSeen:
 
         upgrade(db_url)
         assert self._columns(db_url)["chat_notice_key"] is True
+
+
+class TestChatTurnDebug:
+    """0039 adds a nullable debug trace to chat turns."""
+
+    def _columns(self, db_url: str) -> dict[str, bool]:
+        engine = create_engine(db_url)
+        try:
+            return {c["name"]: c["nullable"] for c in inspect(engine).get_columns("chat_turns")}
+        finally:
+            engine.dispose()
+
+    def test_round_trip(self, tmp_path: Path) -> None:
+        db_url = f"sqlite:///{tmp_path / 'debug.db'}"
+        upgrade(db_url)
+        assert self._columns(db_url)["debug"] is True
+
+        downgrade(db_url, "0038_chat_notice_seen")
+        assert "debug" not in self._columns(db_url)
+
+        upgrade(db_url)
+        assert self._columns(db_url)["debug"] is True

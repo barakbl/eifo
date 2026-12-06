@@ -17,6 +17,7 @@ import {
 } from "../api.js";
 import { loadMineFor, cardActions } from "../account.js";
 import { conversationLabel, isTurnLimit, noticeVisible, turnToItems } from "../chathistory.js";
+import { mergeDebug } from "../chatdebug.js";
 import { renderMessage, renderUserMessage } from "../chatrender.js";
 import { streamRecipe, streamRefine, streamTurn } from "../chatstream.js";
 import { hasFeature } from "../features.js";
@@ -82,6 +83,8 @@ export function createChatView({ mount, app, router, items: mine }) {
     let startedAt = 0;
     let tornDown = false;
     let refreshHistoryAfterTurn = false;
+    // Set from the config: an administrator with the debug toggle on.
+    let debugOn = false;
 
     const thread = el("div", { class: "chat__thread" });
     const banner = el("div", { class: "chat__banner" });
@@ -369,7 +372,17 @@ export function createChatView({ mount, app, router, items: mine }) {
         thread.append(renderUserMessage(turn.message));
         const items = turnToItems(turn);
         if (items.length) {
-          thread.append(renderMessage(items, { language, t, withFeedback: false, actionsFor }));
+          thread.append(
+            renderMessage(items, {
+              language,
+              t,
+              withFeedback: false,
+              actionsFor,
+              debug: detail.debug_enabled ? { trace: turn.debug ?? null, enabled: true } : null,
+            }),
+          );
+        } else if (detail.debug_enabled) {
+          thread.append(renderMessage([], { language, t, debug: { trace: turn.debug ?? null, enabled: true } }));
         }
       }
       if (detail.locked) lockOut("turnLimit");
@@ -515,6 +528,12 @@ export function createChatView({ mount, app, router, items: mine }) {
           turn.items.push({ type: "text", ...data });
           paint(turn);
           break;
+        case "debug":
+          // Only ever sent to an administrator with the toggle on.
+          debugOn = true;
+          turn.debug = mergeDebug(turn.debug, data);
+          paint(turn);
+          break;
         case "done":
           turn.done = true;
           if (Number.isInteger(data?.turn_id)) turn.turnId = data.turn_id;
@@ -541,6 +560,17 @@ export function createChatView({ mount, app, router, items: mine }) {
         withFeedback: turn.done && turnId !== undefined && !turn.failure,
         onRefine: refine,
         onVote: (value) => postChatFeedback(turnId, value),
+        debug:
+          debugOn || turn.debug
+            ? {
+                trace: turn.debug ?? null,
+                enabled: true,
+                open: Boolean(turn.debugOpen),
+                onToggle: (open) => {
+                  turn.debugOpen = open;
+                },
+              }
+            : null,
       });
       if (turn.node) turn.node.replaceWith(node);
       else thread.append(node);
@@ -733,6 +763,7 @@ export function createChatView({ mount, app, router, items: mine }) {
     refreshHistory();
     try {
       const config = await getChatConfig({ lang: language });
+      debugOn = config?.debug === true;
       if (noticeVisible(config)) showNotice(config.notice);
       const state = configState(config);
       showStarters(config?.starters);

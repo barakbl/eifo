@@ -27,6 +27,7 @@ from eifo_api.chat.turn import (
     TurnInput,
     TurnStarted,
     _failure,
+    _finish_trace,
     _json,
     _ms,
     _record,
@@ -129,6 +130,9 @@ async def run_instant(
     recorded = False
     try:
         yield TurnStarted(inp.conversation_id, INSTANT_PROFILE, inp.lang)
+        trace = deps.debug
+        if trace is not None:
+            yield trace.begin(ms_queued=0, prefix=None)
         label = status_label(call.name, inp.lang)
         yield Status(call.id, call.name, label, pills(call.name, call.args, inp.lang))
         try:
@@ -138,25 +142,46 @@ async def run_instant(
         state.tool_log.append({"name": call.name, "args": call.args})
         if result.is_error:
             state.outcome = "failed"
+            state.why = f"instant: the {call.name} tool failed"
             state.error = _failure("internal", inp.lang)
         else:
             if only_title is not None:
                 result = _only(result, only_title)
+            before = set(state.allowed) if trace is not None else set()
             _remember(state, inp, call, result)
+            if trace is not None:
+                yield trace.tool(
+                    0,
+                    call_id=call.id,
+                    name=call.name,
+                    args=call.args,
+                    text=result.text,
+                    is_error=False,
+                    card_ids=[c["id"] for c in result.cards if isinstance(c.get("id"), int)],
+                    listing=True,
+                    added=sorted(state.allowed - before),
+                    ms=_ms(state.started, deps.clock()),
+                )
             async for event in _show(deps, inp, state, call, result):
                 if only_title is not None and isinstance(event, Results):
                     event = dataclasses.replace(event, refine=[])
                 yield event
             state.outcome = outcome
+            state.why = f"instant: {outcome}, no model step"
+        end = _finish_trace(deps, state)
         turn_id = _record(deps, inp, state, counts=False, profile_key=INSTANT_PROFILE)
         recorded = True
+        if end is not None:
+            yield end
         if state.error is not None:
             yield state.error
         yield Done(state.outcome, turn_id, _ms(state.started, deps.clock()))
     finally:
         if not recorded:
             state.outcome = state.outcome or "cancelled"
+            state.why = state.why or "the client went away or the server stopped"
             try:
+                _finish_trace(deps, state)
                 _record(deps, inp, state, counts=False, profile_key=INSTANT_PROFILE)
             except Exception:
                 logger.exception("recording a cancelled instant chat turn failed")

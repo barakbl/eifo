@@ -15,6 +15,7 @@ import {
   markChatNoticeSeen,
   postChatFeedback,
 } from "../api.js";
+import { loadMineFor, cardActions } from "../account.js";
 import { conversationLabel, isTurnLimit, noticeVisible, turnToItems } from "../chathistory.js";
 import { renderMessage, renderUserMessage } from "../chatrender.js";
 import { streamRecipe, streamRefine, streamTurn } from "../chatstream.js";
@@ -51,7 +52,7 @@ function formatReset(value, language) {
   return date.toLocaleString(language, { hour: "2-digit", minute: "2-digit", weekday: "short" });
 }
 
-export function createChatView({ mount, app, router }) {
+export function createChatView({ mount, app, router, items: mine }) {
   return async function render() {
     const { t, language, user } = app.get();
 
@@ -107,8 +108,8 @@ export function createChatView({ mount, app, router }) {
       "aria-label": t("chat.startersLabel"),
       dataset: { slot: "starters" },
     });
-    const empty = el("div", { class: "chat__empty" }, [
-      el("p", { class: "chat__emptytitle", text: t("chat.empty") }),
+    const empty = el("div", { class: "state chat__empty" }, [
+      el("p", { class: "state__title", text: t("chat.empty") }),
       starters,
     ]);
     const input = el("textarea", {
@@ -142,13 +143,13 @@ export function createChatView({ mount, app, router }) {
       onClick: () => newConversation(),
     });
     const deleteAllButton = el("button", {
-      class: "button chat__deleteall",
+      class: "button button--quiet chat__deleteall",
       type: "button",
       text: t("chat.deleteAll"),
       onClick: () => askConfirm(t("chat.confirmDeleteAll"), deleteAll),
     });
     const closeHistory = el("button", {
-      class: "button chat__historyclose",
+      class: "button button--quiet chat__historyclose",
       type: "button",
       text: t("chat.historyClose"),
       onClick: () => toggleHistory(false),
@@ -158,17 +159,16 @@ export function createChatView({ mount, app, router }) {
       { class: "chat__history", id: "chat-history", "aria-label": t("chat.history") },
       [
         el("div", { class: "chat__historyhead" }, [
-          el("h3", { class: "chat__historytitle", text: t("chat.history") }),
+          el("h2", { class: "chat__historytitle", text: t("chat.history") }),
           closeHistory,
         ]),
-        newButton,
         historyList,
         historyConfirm,
         deleteAllButton,
       ],
     );
     const historyToggle = el("button", {
-      class: "button chat__historytoggle",
+      class: "button button--quiet chat__historytoggle",
       type: "button",
       text: t("chat.historyOpen"),
       "aria-controls": "chat-history",
@@ -183,17 +183,27 @@ export function createChatView({ mount, app, router }) {
     });
 
     const main = el("div", { class: "chat__main" }, [
-      el("div", { class: "chat__top" }, [
-        el("h2", { class: "chat__title", text: t("chat.title") }),
-        historyToggle,
-      ]),
       noticeSlot,
       banner,
       el("div", { class: "chat__scroll" }, [empty, thread]),
-      el("div", { class: "chat__live" }, [queueLine, statusLine, hint]),
-      composer,
+      el("div", { class: "chat__dock" }, [
+        el("div", { class: "chat__live" }, [queueLine, statusLine, hint]),
+        composer,
+      ]),
     ]);
-    const page = el("section", { class: "chat shell chat--withhistory" }, [sidebar, scrim, main]);
+    // The shared page head, as on For you: a title, a line about the page, a
+    // divider; the page's actions sit on the end side.
+    const head = el("div", { class: "foryou__head chat__head shell" }, [
+      el("div", { class: "chat__headtext" }, [
+        el("h1", { class: "page__title", text: t("chat.title") }),
+        el("p", { class: "foryou__note", text: t("chat.lede") }),
+      ]),
+      el("div", { class: "chat__actions" }, [historyToggle, newButton]),
+    ]);
+    const page = el("section", { class: "chat" }, [
+      head,
+      el("div", { class: "chat__body shell" }, [sidebar, scrim, main]),
+    ]);
     replace(mount, page);
 
     const mobileSheet = () => globalThis.matchMedia?.("(max-width: 48rem)")?.matches === true;
@@ -225,7 +235,7 @@ export function createChatView({ mount, app, router }) {
       };
       dismiss(false);
       const no = el("button", {
-        class: "button chat__confirmno",
+        class: "button button--quiet chat__confirmno",
         type: "button",
         text: t("chat.confirmNo"),
         onClick: () => dismiss(),
@@ -275,7 +285,7 @@ export function createChatView({ mount, app, router }) {
           el("li", { class: "chat__historyerror", role: "alert" }, [
             el("span", { text: t("chat.historyFailed") }),
             el("button", {
-              class: "button chat__historyretry",
+              class: "button button--quiet chat__historyretry",
               type: "button",
               text: t("chat.retry"),
               onClick: () => refreshHistory(),
@@ -326,6 +336,15 @@ export function createChatView({ mount, app, router }) {
       );
     }
 
+    /** The eye and bookmark on a card, as on every other grid. */
+    const actionsFor = (titleId) => cardActions({ titleId, items: mine, t });
+
+    /** Light up the toggles of titles the member already keeps, then repaint. */
+    async function loadHeld(ids, repaint) {
+      if (!mine || !ids.length) return;
+      if ((await loadMineFor(ids, { user, items: mine })) && !tornDown) repaint();
+    }
+
     async function openConversation(id) {
       if (running) return;
       let detail;
@@ -337,6 +356,11 @@ export function createChatView({ mount, app, router }) {
         return;
       }
       if (tornDown) return;
+      await loadHeld(
+        (detail.turns ?? []).flatMap((turn) => turnToItems(turn).flatMap(cardIds)),
+        () => {},
+      );
+      if (tornDown) return;
       conversationId = detail.id;
       replace(thread);
       empty.hidden = true;
@@ -344,7 +368,9 @@ export function createChatView({ mount, app, router }) {
       for (const turn of detail.turns ?? []) {
         thread.append(renderUserMessage(turn.message));
         const items = turnToItems(turn);
-        if (items.length) thread.append(renderMessage(items, { language, t, withFeedback: false }));
+        if (items.length) {
+          thread.append(renderMessage(items, { language, t, withFeedback: false, actionsFor }));
+        }
       }
       if (detail.locked) lockOut("turnLimit");
       else {
@@ -393,8 +419,8 @@ export function createChatView({ mount, app, router }) {
       });
       replace(
         noticeSlot,
-        el("div", { class: "chat__firstuse", role: "region", "aria-label": t("chat.noticeTitle") }, [
-          el("h3", { text: t("chat.noticeTitle") }),
+        el("div", { class: "notice chat__firstuse", role: "region", "aria-label": t("chat.noticeTitle") }, [
+          el("h2", { class: "chat__noticetitle", text: t("chat.noticeTitle") }),
           el("p", { text: notice.text }),
           dismiss,
         ]),
@@ -407,7 +433,7 @@ export function createChatView({ mount, app, router }) {
       replace(
         banner,
         text
-          ? el("div", { class: `chat__notice chat__notice--${kind}`, role }, [
+          ? el("div", { class: `notice chat__notice chat__notice--${kind}`, role }, [
               el("p", { text }),
               withNew
                 ? el("button", {
@@ -483,6 +509,7 @@ export function createChatView({ mount, app, router }) {
         case "results":
           turn.items.push({ type: "results", ...data, pills: data?.pills ?? turn.pills.get(data?.call_id) });
           paint(turn);
+          loadHeld(cardIds(turn.items.at(-1)), () => paint(turn));
           break;
         case "text":
           turn.items.push({ type: "text", ...data });
@@ -501,11 +528,16 @@ export function createChatView({ mount, app, router }) {
       }
     }
 
+    function cardIds(item) {
+      return item?.type === "results" ? (item.cards ?? []).map((card) => card.id) : [];
+    }
+
     function paint(turn) {
       const turnId = turn.turnId;
       const node = renderMessage(turn.items, {
         language,
         t,
+        actionsFor,
         withFeedback: turn.done && turnId !== undefined && !turn.failure,
         onRefine: refine,
         onVote: (value) => postChatFeedback(turnId, value),
@@ -669,7 +701,7 @@ export function createChatView({ mount, app, router }) {
         items.map((item) =>
           el("button", {
             type: "button",
-            class: "chat__chip",
+            class: "chip",
             text: item.label,
             onClick: (event) => startRecipe(item, event?.currentTarget ?? null),
           }),

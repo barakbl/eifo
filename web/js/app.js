@@ -408,7 +408,7 @@ async function start() {
   const title = createTitleView({ mount: main, app, router, items });
   const mylist = createMyListView({ mount: main, app, router, items });
   const forYou = createForYouView({ mount: main, app, router, items });
-  const chat = createChatView({ mount: main, app, router });
+  const chat = createChatView({ mount: main, app, router, items });
   const settings = createSettingsView({ mount: main, app, router, onSignedOut: () => signOut(router) });
   const connect = createConnectView({ mount: main, app });
   const person = createPersonView({ mount: main, app, router });

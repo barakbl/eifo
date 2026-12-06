@@ -96,6 +96,20 @@ def test_unknown_adapter_is_a_startup_error(
         create_app(s)
 
 
+def test_a_deadline_shorter_than_the_provider_timeout_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    short = "[chat]\nprovider_timeout_seconds = 60\nturn_deadline_seconds = 45\n"
+    with caplog.at_level("WARNING", logger="eifo_api.chat.profiles"):
+        startup_check(_settings(tmp_path, monkeypatch, short))
+    assert "can never fire" in caplog.text
+    caplog.clear()
+    even = "[chat]\nprovider_timeout_seconds = 60\nturn_deadline_seconds = 60\n"
+    with caplog.at_level("WARNING", logger="eifo_api.chat.profiles"):
+        startup_check(_settings(tmp_path, monkeypatch, even))
+    assert "can never fire" not in caplog.text
+
+
 def test_active_must_exist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValidationError):
         _settings(tmp_path, monkeypatch, '[chat]\nactive = "ghost"\n')

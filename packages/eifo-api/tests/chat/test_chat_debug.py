@@ -566,6 +566,7 @@ class TestGate:
         assert stored is not None
         assert stored["turn"]["profile"] == "local"
         assert stored["turn"]["quota_left"] is not None
+        assert stored["turn"]["deadline_s"] == 45.0  # the configured default
         assert client.get(CONFIG).json()["debug"] is True
         conversation = next(d for n, d in got if n == "turn")["conversation_id"]
         history = client.get(f"/api/v1/me/chat/conversations/{conversation}").json()

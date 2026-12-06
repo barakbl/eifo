@@ -16,6 +16,7 @@ from eifo_api.chat import (
     ChatModelError,
     ModelOutputError,
     ModelRequest,
+    ModelTimeout,
     ModelUnavailable,
     TextDelta,
     ToolCall,
@@ -27,7 +28,7 @@ from eifo_api.chat import (
     Usage,
     UserText,
 )
-from eifo_api.chat.models.openai_compat import OpenAICompatModel, ThinkStripper
+from eifo_api.chat.models.openai_compat import OpenAICompatModel, ThinkStripper, map_error
 from eifo_api.chat.models.registry import build_model
 from eifo_core.settings import ChatConfig
 
@@ -332,10 +333,21 @@ def test_connection_refused_is_unavailable() -> None:
 
 
 @respx.mock
-def test_timeout_before_the_first_byte_is_unavailable() -> None:
+def test_timeout_before_the_first_byte_is_a_timeout() -> None:
     respx.post(URL).mock(side_effect=httpx.ReadTimeout("slow"))
-    with pytest.raises(ModelUnavailable):
+    with pytest.raises(ModelTimeout) as raised:
         run(_real_model())
+    assert raised.value.seconds == 1
+    assert isinstance(raised.value, ModelUnavailable)  # a fallback profile is still tried
+
+
+def test_map_error_separates_timeout_from_refused_and_5xx() -> None:
+    request = httpx.Request("POST", URL)
+    assert isinstance(map_error(openai.APITimeoutError(request=request)), ModelTimeout)
+    assert isinstance(map_error(httpx.ReadTimeout("x")), ModelTimeout)
+    refused = map_error(openai.APIConnectionError(request=request))
+    assert isinstance(refused, ModelUnavailable)
+    assert not isinstance(refused, ModelTimeout)
 
 
 @respx.mock
@@ -406,3 +418,18 @@ def test_provider_timeout_must_be_at_least_one_second() -> None:
     assert ChatConfig().provider_timeout_seconds == 30
     with pytest.raises(ValidationError):
         ChatConfig(provider_timeout_seconds=0)
+
+
+def test_turn_deadline_defaults_to_45_reads_toml_and_must_be_positive() -> None:
+    assert ChatConfig().turn_deadline_seconds == 45
+    assert ChatConfig.model_validate({"turn_deadline_seconds": 60}).turn_deadline_seconds == 60
+    with pytest.raises(ValidationError):
+        ChatConfig(turn_deadline_seconds=0)
+
+
+def test_max_tool_result_chars_defaults_to_unlimited() -> None:
+    from eifo_core.settings import ChatCapabilities
+
+    assert ChatCapabilities().max_tool_result_chars == 0
+    with pytest.raises(ValidationError):
+        ChatCapabilities(max_tool_result_chars=-1)

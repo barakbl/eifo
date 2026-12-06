@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from eifo_api.chat import facts
 from eifo_api.chat.bridge import ToolResult as BridgeToolResult
+from eifo_api.chat.compact import compact_result
 from eifo_api.chat.context import history_messages, user_message
 from eifo_api.chat.cost import cost_micro_usd
 from eifo_api.chat.debug import DebugEvent, DebugTrace
@@ -42,7 +43,7 @@ from eifo_api.chat.messages import (
 )
 from eifo_api.chat.messages import ToolResult as ToolResultMessage
 from eifo_api.chat.models.base import ChatModel, ModelRequest, ModelStream
-from eifo_api.chat.models.errors import ChatModelError, ModelUnavailable
+from eifo_api.chat.models.errors import ChatModelError, ModelTimeout, ModelUnavailable
 from eifo_api.chat.profiles import Profile
 from eifo_api.chat.prompt import MAX_CHAT_RESULTS
 from eifo_api.chat.queue import QueueTimeout, Ticket
@@ -70,8 +71,6 @@ from eifo_core.models import ChatConversation
 
 logger = logging.getLogger("eifo.api.chat")
 
-#: A turn is cut off this long after it starts running (queue time excluded).
-TURN_DEADLINE_SECONDS = 45.0
 #: Tool calls one turn may run, over all its steps.
 MAX_TOOL_CALLS = 6
 #: Steps made only of ``find`` calls that do not count toward ``max_steps``: a
@@ -196,12 +195,14 @@ _ERROR_MESSAGES: dict[Lang, dict[str, str]] = {
         "model_error": "The assistant could not answer that. Please try again.",
         "internal": "Something went wrong. Please try again.",
         "busy": "Chat is busy right now. Please try again in a minute.",
+        "timeout": "That took too long. Try a shorter or more specific request.",
     },
     "he": {
         "unavailable": "העוזר לא זמין כרגע. שאר איפה עובד כרגיל.",
         "model_error": "העוזר לא הצליח לענות. נסו שוב.",
         "internal": "משהו השתבש. נסו שוב.",
         "busy": "הצ'אט עמוס כרגע. נסו שוב בעוד דקה.",
+        "timeout": "זה לקח יותר מדי זמן. נסו בקשה קצרה או ספציפית יותר.",
     },
 }
 
@@ -240,7 +241,8 @@ class TurnDeps:
     queue_wait_seconds: float = 120.0
     #: This many declined turns in a row lock the conversation.
     decline_lock: int = 3
-    deadline_seconds: float = TURN_DEADLINE_SECONDS
+    #: Cut-off after the turn starts running; the router passes ``[chat] turn_deadline_seconds``.
+    deadline_seconds: float = 45.0
     clock: Callable[[], float] = time.monotonic
     #: The turn's debug trace; set only for an admin with the debug toggle on.
     debug: DebugTrace | None = None
@@ -297,6 +299,12 @@ async def run_turn(deps: TurnDeps, inp: TurnInput) -> AsyncIterator[Event]:
             state.outcome = "busy"
             state.why = f"gave up waiting in the queue after {deps.queue_wait_seconds:g} s"
             state.error = _failure("busy", inp.lang)
+        except ModelTimeout as error:
+            logger.warning("chat model timed out")
+            state.outcome = "timeout"
+            after = f" within {error.seconds:g} s" if error.seconds else ""
+            state.why = f"the model did not answer{after} (provider_timeout_seconds)"
+            state.error = _failure("timeout", inp.lang)
         except ModelUnavailable:
             logger.warning("chat model unavailable")
             state.outcome = "unavailable"
@@ -460,7 +468,14 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                 for call in skipped
             ]
             messages += [ToolCall(c.id, c.name, c.args) for c, _ in outcomes]
-            messages += [ToolResultMessage(c.id, r.text, r.is_error) for c, r in outcomes]
+            # On a slow profile the model (and the debug trace) get a compacted copy;
+            # the cards shown to the member are untouched.
+            budget = capabilities.max_tool_result_chars
+            sent = {
+                c.id: r.text if r.is_error else compact_result(c.name, r.text, budget)
+                for c, r in outcomes
+            }
+            messages += [ToolResultMessage(c.id, sent[c.id], r.is_error) for c, r in outcomes]
 
             listed = [(c, r) for c, r in outcomes if c.name in LISTING_TOOLS and not r.is_error]
             for call, result in outcomes:
@@ -473,7 +488,7 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
                         call_id=call.id,
                         name=call.name,
                         args=call.args,
-                        text=result.text,
+                        text=sent[call.id],
                         is_error=result.is_error,
                         card_ids=[c["id"] for c in result.cards if isinstance(c.get("id"), int)],
                         listing=call.name in LISTING_TOOLS and not result.is_error,

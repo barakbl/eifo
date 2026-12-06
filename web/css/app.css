@@ -4195,6 +4195,7 @@ button.chip:disabled {
 }
 
 .chat__notice--error,
+.chat__notice--timeout,
 .chat__notice--unavailable,
 .chat__notice--turnLimit {
   border-inline-start: 3px solid var(--danger);

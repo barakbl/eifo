@@ -32,7 +32,12 @@ from eifo_api.chat.messages import (
     UserText,
 )
 from eifo_api.chat.models.base import Finish, ModelRequest, ModelStream
-from eifo_api.chat.models.errors import ChatModelError, ModelOutputError, ModelUnavailable
+from eifo_api.chat.models.errors import (
+    ChatModelError,
+    ModelOutputError,
+    ModelTimeout,
+    ModelUnavailable,
+)
 from eifo_api.chat.profiles import Profile
 
 log = logging.getLogger(__name__)
@@ -221,11 +226,13 @@ def _split_extra(extra: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]
     return params, body
 
 
-def map_error(exc: Exception) -> ChatModelError:
+def map_error(exc: Exception, timeout_seconds: float | None = None) -> ChatModelError:
     """Turn an SDK or transport failure into the typed error the loop understands."""
     if isinstance(exc, ChatModelError):
         return exc
-    if isinstance(exc, openai.APIConnectionError):  # includes APITimeoutError
+    if isinstance(exc, openai.APITimeoutError | httpx.TimeoutException):
+        return ModelTimeout(f"chat model timed out: {type(exc).__name__}", timeout_seconds)
+    if isinstance(exc, openai.APIConnectionError):
         return ModelUnavailable(f"chat model unreachable: {type(exc).__name__}: {exc}")
     if isinstance(exc, openai.APIStatusError):
         if exc.status_code >= 500:
@@ -273,6 +280,7 @@ class OpenAICompatModel:
         self.label = profile.label
         self.capabilities = profile.capabilities
         self._model = profile.model
+        self._timeout = timeout_seconds
         self._extra = dict(profile.extra)
         if client is None and not profile.base_url.strip():
             # The SDK would fall back to api.openai.com.
@@ -303,7 +311,7 @@ class OpenAICompatModel:
                 **kwargs, stream=True, stream_options={"include_usage": True}
             )
         except Exception as exc:
-            raise map_error(exc) from exc
+            raise map_error(exc, self._timeout) from exc
         return stream
 
     async def stream(self, request: ModelRequest) -> ModelStream:
@@ -384,7 +392,7 @@ class OpenAICompatModel:
                     if choice.finish_reason:
                         attempt.finish_reason = choice.finish_reason
         except Exception as exc:
-            raise map_error(exc) from exc
+            raise map_error(exc, self._timeout) from exc
         finally:
             aclose = getattr(source, "aclose", None)
             if aclose is not None:

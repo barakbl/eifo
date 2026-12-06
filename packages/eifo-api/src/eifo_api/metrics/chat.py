@@ -32,6 +32,7 @@ OUTCOMES = (
     "cancelled",
     "busy",
     "unavailable",
+    "timeout",
     "model_error",
     "failed",
 )

@@ -99,6 +99,47 @@ Chat's `local` profile must point at `http://llm:8080/v1` with model
 configured; it never falls back to the SDK default, `api.openai.com`. See
 `[chat.profiles.local]` in `config/eifo.example.toml`.
 
+## Timeouts and dead requests
+
+llama.cpp on the prod host (3 ARM cores) reads *new* prompt tokens at about 10-12
+tokens/s (the `prompt eval time` line of every turn). The cached prefix is free, so
+a step that only adds a short tool result is fast, but a step that has to read a
+1,000-token result needs about 90 s. That is what made `taste_profile` turns time out.
+
+What the code does about it:
+
+- `max_tool_result_chars` (per profile, `capabilities`; `local` ships with 800) caps
+  what the model reads of one tool result. Over it, the result is rebuilt smaller
+  (`taste_profile`: top entries with names, ids and averages; listings: id, name,
+  year, score; never cut JSON). The cards the member sees are untouched, and the debug
+  trace shows the compacted text that was sent. ~800 chars is ~250 tokens, about 25 s.
+- `[chat] provider_timeout_seconds` is the per-read timeout of the model call.
+  Exceeding it ends the turn as `timeout` ("That took too long..."), not `unavailable`
+  (refused connection, 5xx). `timeout` counts toward the member's quota; `unavailable`
+  does not.
+- `[chat] turn_deadline_seconds` (default 45) is the cut-off for the whole turn. Prod
+  should set both to 60: `provider_timeout_seconds = turn_deadline_seconds = 60`. A
+  deadline under the provider timeout logs a warning at startup, since the provider
+  timeout can then never fire.
+
+### Does a cancelled request free the llama slot?
+
+- Client side (read from the code): when the turn gives up on a step, `_within` cancels
+  the read. The adapter's `_consume` closes the SDK stream in a `finally`
+  (`openai_compat.py`), which closes the httpx response and so the TCP connection, and
+  the turn loop also calls `stream.aclose()` (`turn.py`, `_model_step`). A cancel before
+  the first byte cancels the request itself. So the client does let go.
+- Server side (**expected behaviour, not measured here; verify on the host**):
+  llama-server notices a closed connection only between decode batches. While it is in
+  prompt evaluation it works through the batch it is on, and on this host that kept the
+  slot busy for about 60-90 s after a cancel (seen in the #225 trace). A smaller
+  `--ubatch-size` (e.g. `-ub 128`) makes batches shorter, so the cancel should be noticed
+  sooner, at some cost to prompt speed. `--n-predict` only bounds generation, not prompt
+  evaluation, so it does not help here. Try `-ub` and watch the slot after a cancelled
+  turn (`curl localhost:8080/slots`) before relying on it.
+- Shrinking tool results is the real fix: a step that reads little prompt is short, so
+  there is little to cancel.
+
 ## Deploy note for the owner
 
 `docs.internal.local/deploy.sh` is not in git. It must add:

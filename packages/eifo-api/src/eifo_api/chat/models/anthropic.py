@@ -33,7 +33,12 @@ from eifo_api.chat.messages import (
     UserText,
 )
 from eifo_api.chat.models.base import Finish, ModelRequest, ModelStream
-from eifo_api.chat.models.errors import ChatModelError, ModelOutputError, ModelUnavailable
+from eifo_api.chat.models.errors import (
+    ChatModelError,
+    ModelOutputError,
+    ModelTimeout,
+    ModelUnavailable,
+)
 from eifo_api.chat.profiles import Profile
 
 log = logging.getLogger(__name__)
@@ -56,11 +61,13 @@ _STOP: dict[str, StopReason] = {
 _THINKING_TYPES = frozenset({"thinking", "redacted_thinking"})
 
 
-def map_error(exc: Exception) -> ChatModelError:
+def map_error(exc: Exception, timeout_seconds: float | None = None) -> ChatModelError:
     """Turn an SDK or transport failure into the typed error the loop understands."""
     if isinstance(exc, ChatModelError):
         return exc
-    if isinstance(exc, anthropic.APIConnectionError):  # includes APITimeoutError
+    if isinstance(exc, anthropic.APITimeoutError | httpx.TimeoutException):
+        return ModelTimeout(f"chat model timed out: {type(exc).__name__}", timeout_seconds)
+    if isinstance(exc, anthropic.APIConnectionError):
         return ModelUnavailable(f"chat model unreachable: {type(exc).__name__}: {exc}")
     if isinstance(exc, anthropic.APIStatusError):
         if exc.status_code >= 500 or exc.status_code in (408, 429, 529):
@@ -127,6 +134,7 @@ class AnthropicModel:
         self.label = profile.label
         self.capabilities = profile.capabilities
         self._model = profile.model
+        self._timeout = timeout_seconds
         self._extra = dict(profile.extra)
         self._client = client or AsyncAnthropic(
             api_key=profile.api_key,
@@ -161,7 +169,7 @@ class AnthropicModel:
         try:
             events: AsyncIterator[Any] = await self._client.messages.create(**kwargs, stream=True)
         except Exception as exc:
-            raise map_error(exc) from exc
+            raise map_error(exc, self._timeout) from exc
         return ModelStream(self._run(events))
 
     async def warm(self, prefix: ModelRequest) -> None:
@@ -198,7 +206,7 @@ class AnthropicModel:
         except ChatModelError:
             raise
         except Exception as exc:
-            raise map_error(exc) from exc
+            raise map_error(exc, self._timeout) from exc
         yield Finish(usage, stop)
 
 

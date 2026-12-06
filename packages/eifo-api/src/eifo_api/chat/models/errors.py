@@ -14,5 +14,18 @@ class ModelUnavailable(ChatModelError):  # noqa: N818
     """
 
 
+class ModelTimeout(ModelUnavailable):
+    """The runtime was reached but did not answer within the provider timeout.
+
+    A subclass, so a fallback profile is still tried; the turn loop gives it its own
+    outcome and notice, because "unavailable" suggests an outage when the model is
+    only slow.
+    """
+
+    def __init__(self, message: str, seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.seconds = seconds
+
+
 class ModelOutputError(ChatModelError):
     """The model answered, but its tool call stayed malformed after one correction."""

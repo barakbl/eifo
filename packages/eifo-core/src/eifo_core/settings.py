@@ -261,16 +261,16 @@ class LlmConfig(BaseModel):
 
     #: Where the GGUF is downloaded from on first start.
     model_url: str = (
-        "https://huggingface.co/bartowski/THUDM_GLM-4-9B-0414-GGUF/resolve/main/"
-        "THUDM_GLM-4-9B-0414-Q4_K_M.gguf"
+        "https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/main/"
+        "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
     )
     #: File name inside the ``llm-models`` volume.
-    model_file: str = "THUDM_GLM-4-9B-0414-Q4_K_M.gguf"
-    #: Hex sha256 of the file. Empty means the download is refused: the model
-    #: is never used unverified. Take it from the Hugging Face file page.
-    model_sha256: str = ""
+    model_file: str = "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+    #: Hex sha256 of the file, from the Hugging Face file page. Empty means the
+    #: download is refused: the model is never used unverified.
+    model_sha256: str = "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
     #: Name the server answers to in the ``model`` field of a request.
-    model_name: str = "glm-4-9b-0414"
+    model_name: str = "qwen3-4b-instruct-2507"
     #: The server's OpenAI-compatible endpoint, reachable from ``api`` only.
     base_url: str = "http://llm:8080/v1"
 
@@ -530,6 +530,26 @@ class Settings(BaseSettings):
     seret: SeretConfig = Field(default_factory=SeretConfig)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     chat: ChatConfig = Field(default_factory=ChatConfig)
+
+    @model_validator(mode="after")
+    def _local_chat_profile_follows_llm(self) -> Settings:
+        """The ``local`` chat profile talks to the ``[llm]`` service unless told otherwise.
+
+        ``ChatConfig`` cannot see ``[llm]`` when its defaults are built, so an
+        empty ``model`` or ``base_url`` on the ``local`` profile is filled in
+        here. Explicit values are left alone.
+        """
+        local = self.chat.profiles.get("local")
+        if local is None or local.adapter != "openai":
+            return self
+        update: dict[str, str] = {}
+        if not local.model:
+            update["model"] = self.llm.model_name
+        if not local.base_url:
+            update["base_url"] = self.llm.base_url
+        if update:
+            self.chat.profiles["local"] = local.model_copy(update=update)
+        return self
 
     @classmethod
     def settings_customise_sources(

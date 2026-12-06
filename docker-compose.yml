@@ -93,12 +93,12 @@ services:
       - llm-models:/models
       - ./scripts/llm-fetch-model.sh:/fetch.sh:ro
     environment:
-      EIFO_LLM__MODEL_URL: ${EIFO_LLM__MODEL_URL:-https://huggingface.co/bartowski/THUDM_GLM-4-9B-0414-GGUF/resolve/main/THUDM_GLM-4-9B-0414-Q4_K_M.gguf}
-      EIFO_LLM__MODEL_FILE: ${EIFO_LLM__MODEL_FILE:-THUDM_GLM-4-9B-0414-Q4_K_M.gguf}
-      EIFO_LLM__MODEL_SHA256: ${EIFO_LLM__MODEL_SHA256:-}
+      EIFO_LLM__MODEL_URL: ${EIFO_LLM__MODEL_URL:-https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf}
+      EIFO_LLM__MODEL_FILE: ${EIFO_LLM__MODEL_FILE:-Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf}
+      EIFO_LLM__MODEL_SHA256: ${EIFO_LLM__MODEL_SHA256:-2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e}
 
   llm:
-    image: ${EIFO_LLM_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    image: ${EIFO_LLM_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b13004}
     restart: unless-stopped
     # No `ports:` - reachable from `api` as http://llm:8080/v1 only.
     cpus: 3
@@ -108,14 +108,14 @@ services:
     depends_on:
       llm-init:
         condition: service_completed_successfully
-    # --jinja: the model's own chat template, which handles tools (Ollama's
-    #   glm4 template drops them). --reasoning-budget 0: thinking off.
+    # --jinja: the model's own chat template, which handles tools (GLM's
+    #   text-format calls are not parsed, hence Qwen3). --reasoning-budget 0: thinking off.
     # --cache-reuse: reuse the cached fixed chat prefix instead of re-reading it.
     command:
       - --model
-      - /models/${EIFO_LLM__MODEL_FILE:-THUDM_GLM-4-9B-0414-Q4_K_M.gguf}
+      - /models/${EIFO_LLM__MODEL_FILE:-Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf}
       - --alias
-      - ${EIFO_LLM__MODEL_NAME:-glm-4-9b-0414}
+      - ${EIFO_LLM__MODEL_NAME:-qwen3-4b-instruct-2507}
       - --host
       - 0.0.0.0
       - --port

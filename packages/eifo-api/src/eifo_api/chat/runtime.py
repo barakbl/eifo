@@ -81,6 +81,9 @@ class ChatRuntime:
         held = self._health.get(profile.key)
         if held is not None and now - held[0] < HEALTH_TTL_SECONDS:
             return held[1]
+        if not profile.configured:
+            self._health[profile.key] = (now, False)
+            return False
         try:
             model = self.model_for(profile)
         except Exception:

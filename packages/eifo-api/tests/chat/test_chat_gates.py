@@ -392,7 +392,9 @@ PRICED = ChatPrice(input=1_000_000, output=1_000_000)
 
 class TestBudget:
     def paid(self, env: Env, cap: int) -> None:
-        env.app.state.settings.chat.profiles["local"] = ChatProfile(price=PRICED)
+        env.app.state.settings.chat.profiles["local"] = ChatProfile(
+            price=PRICED, base_url="http://127.0.0.1:8080/v1"
+        )
         env.app.state.settings.chat.monthly_budget_micro_usd = cap
 
     def spend(self, env: Env, micro: int, day: dt.date) -> None:

@@ -167,3 +167,48 @@ def test_check_bad_shape() -> None:
     mod = _check_module()
     with pytest.raises(ValueError):
         mod.extract_tool_arguments({"choices": []})
+
+
+def test_compose_pins_the_llama_image() -> None:
+    assert "server-b13004" in _default("EIFO_LLM_IMAGE")
+
+
+def test_defaults_are_qwen3_with_a_checksum() -> None:
+    cfg = LlmConfig()
+    assert cfg.model_name == "qwen3-4b-instruct-2507"
+    assert re.fullmatch(r"[0-9a-f]{64}", cfg.model_sha256)
+
+
+def test_env_example_and_example_config_do_not_mention_glm() -> None:
+    for name in (".env.example", "config/eifo.example.toml", "docker-compose.yml"):
+        assert "glm" not in (ROOT / name).read_text(encoding="utf-8").lower().replace(
+            "glm's", ""
+        ), name
+
+
+def test_no_chat_section_gives_a_local_profile_on_the_llm_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EIFO_CONFIG_FILE", "does-not-exist.toml")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    local = settings.chat.profiles["local"]
+    assert local.base_url == "http://llm:8080/v1"
+    assert local.model == settings.llm.model_name == "qwen3-4b-instruct-2507"
+
+
+def test_llm_overrides_flow_into_the_default_local_profile() -> None:
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        llm={"model_name": "other", "base_url": "http://elsewhere:9/v1"},
+    )
+    local = settings.chat.profiles["local"]
+    assert (local.model, local.base_url) == ("other", "http://elsewhere:9/v1")
+
+
+def test_an_explicit_local_profile_is_not_overwritten() -> None:
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        chat={"profiles": {"local": {"model": "mine", "base_url": "http://x:1/v1"}}},
+    )
+    local = settings.chat.profiles["local"]
+    assert (local.model, local.base_url) == ("mine", "http://x:1/v1")

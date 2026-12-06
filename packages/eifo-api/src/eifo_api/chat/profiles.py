@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -13,7 +14,12 @@ from typing import Any
 from eifo_api.chat.models.registry import check_adapter
 from eifo_core.settings import ChatCapabilities, ChatPrice, ChatProfile, Settings, get_settings
 
+logger = logging.getLogger(__name__)
+
 KEY_ENV_PREFIX = "EIFO_CHAT__KEYS__"
+
+#: Profile keys already reported as having no ``base_url``, so the log says it once.
+_warned_no_base_url: set[str] = set()
 
 
 class ChatConfigError(RuntimeError):
@@ -59,6 +65,12 @@ def make_profile(
     key: str, config: ChatProfile, environ: Mapping[str, str] | None = None
 ) -> Profile:
     secret = resolve_key(config.key or key, environ)
+    # An openai-adapter profile with no address would make the SDK use its own
+    # default, api.openai.com: never send a member's message there by accident.
+    no_address = config.adapter == "openai" and not config.base_url.strip()
+    if no_address and key not in _warned_no_base_url:
+        _warned_no_base_url.add(key)
+        logger.warning("chat profile %r has no base_url; treating it as not configured", key)
     return Profile(
         key=key,
         adapter=config.adapter,
@@ -68,7 +80,7 @@ def make_profile(
         price=config.price,
         capabilities=config.capabilities,
         extra=dict(config.extra),
-        configured=secret is not None or not config.requires_key,
+        configured=not no_address and (secret is not None or not config.requires_key),
         api_key=secret,
         provider=config.provider,
         notice_en=config.notice_en,

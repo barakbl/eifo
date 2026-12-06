@@ -77,7 +77,7 @@ def test_key_comes_only_from_the_environment(
 
 
 def test_key_defaults_to_the_profile_key() -> None:
-    cfg = ChatProfile(requires_key=True)
+    cfg = ChatProfile(requires_key=True, base_url="http://127.0.0.1:8080/v1")
     assert make_profile("other", cfg, {"EIFO_CHAT__KEYS__OTHER": "k"}).configured
 
 
@@ -103,7 +103,7 @@ def test_active_must_exist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
 def test_registry_maps_openai_and_builds_registered_adapters() -> None:
     assert "openai" in ADAPTERS
-    profile = make_profile("local", ChatProfile(), {})
+    profile = make_profile("local", ChatProfile(base_url="http://127.0.0.1:8080/v1"), {})
     assert build_model(profile).label == "local"
     sentinel = object()
     try:
@@ -113,3 +113,52 @@ def test_registry_maps_openai_and_builds_registered_adapters() -> None:
         del ADAPTERS["probe"]
     with pytest.raises(KeyError):
         build_model(make_profile("x", ChatProfile(adapter="probe"), {}))
+
+
+def test_openai_profile_without_base_url_is_not_configured(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from eifo_api.chat import profiles as profiles_module
+
+    monkeypatch.setattr(profiles_module, "_warned_no_base_url", set())
+    config = ChatProfile(model="m", base_url="")
+    with caplog.at_level("WARNING", logger="eifo_api.chat.profiles"):
+        first = make_profile("nowhere", config)
+        second = make_profile("nowhere", config)
+    assert not first.configured and not second.configured
+    assert len([r for r in caplog.records if "no base_url" in r.getMessage()]) == 1
+
+
+def test_empty_base_url_never_builds_a_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    import openai
+
+    from eifo_api.chat.models import openai_compat
+
+    built: list[dict[str, object]] = []
+
+    def fake(**kwargs: object) -> object:
+        built.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(openai_compat, "AsyncOpenAI", fake)
+    empty = make_profile("nowhere", ChatProfile(model="m", base_url=""))
+    with pytest.raises(ValueError, match="no base_url"):
+        openai_compat.OpenAICompatModel(empty)
+    assert built == []
+    ok = make_profile("here", ChatProfile(model="m", base_url="http://llm:8080/v1"))
+    openai_compat.OpenAICompatModel(ok)
+    assert built[0]["base_url"] == "http://llm:8080/v1"
+    assert openai.AsyncOpenAI is not fake
+
+
+def test_runtime_reports_an_unconfigured_profile_as_unavailable() -> None:
+    import asyncio
+
+    from eifo_api.chat.runtime import ChatRuntime
+
+    calls: list[object] = []
+    app = create_app(Settings(_env_file=None))  # type: ignore[call-arg]
+    runtime = ChatRuntime(app, model_factory=lambda p: calls.append(p) or object())  # type: ignore[arg-type,func-returns-value]
+    profile = make_profile("nowhere", ChatProfile(model="m", base_url=""))
+    assert asyncio.run(runtime.available(profile)) is False
+    assert calls == []

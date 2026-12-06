@@ -96,7 +96,7 @@ def test_everyone_else_keeps_local(monkeypatch: pytest.MonkeyPatch) -> None:
     for member in (Tiered(None), Tiered("free"), Tiered("unknown"), None, Member(1)):
         got = profiles.profile_for(member, settings)
         assert got.key == "local" and got.capabilities.advice is False
-    assert profiles.profile_for(Tiered(None), settings).notice_key == "local:"
+    assert profiles.profile_for(Tiered(None), settings).notice_key == "local:qwen3-4b-instruct-2507"
 
 
 def test_paid_profile_without_a_key_falls_back_to_local(monkeypatch: pytest.MonkeyPatch) -> None:

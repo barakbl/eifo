@@ -230,17 +230,15 @@ buffer_size = 2000
 # compose cannot read this file, so the same keys can be set as EIFO_LLM__MODEL_URL,
 # EIFO_LLM__MODEL_FILE, EIFO_LLM__MODEL_SHA256 and EIFO_LLM__MODEL_NAME in .env.
 [llm]
-model_url = "https://huggingface.co/bartowski/THUDM_GLM-4-9B-0414-GGUF/resolve/main/THUDM_GLM-4-9B-0414-Q4_K_M.gguf"
-model_file = "THUDM_GLM-4-9B-0414-Q4_K_M.gguf"
-# Required: the download is refused while this is empty. From the model's Hugging Face file page.
-model_sha256 = ""
-model_name = "glm-4-9b-0414"
+model_url = "https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+model_file = "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+# The download is refused while this is empty. From the model's Hugging Face file page.
+model_sha256 = "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e"
+model_name = "qwen3-4b-instruct-2507"
 base_url = "http://llm:8080/v1"
 
-# Chat's `local` profile (the profile mechanism arrives in ticket 2; not live yet):
-# [chat.profiles.local]
-# base_url = "http://llm:8080/v1"
-# model = "glm-4-9b-0414"
+# Chat's `local` profile follows this section unless [chat.profiles.local] sets
+# its own model and base_url (see below).
 
 # How often ratings are refreshed, and which providers are switched on.
 [tmdb]
@@ -359,8 +357,8 @@ provider_timeout_seconds = 30
 [chat.profiles.local]
 # "openai" speaks the OpenAI-compatible chat API, which local runtimes serve.
 adapter = "openai"
-model = "glm"
-base_url = "http://127.0.0.1:8080/v1"
+model = "qwen3-4b-instruct-2507"
+base_url = "http://llm:8080/v1"
 label = "Local"
 # Passed through to the adapter as is, e.g. chat_template_kwargs.
 extra = {}

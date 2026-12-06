@@ -317,7 +317,7 @@ class TestConfig:
         body = before.json()
         notice = body.pop("notice")
         assert notice["seen"] is False
-        assert notice["key"] == "local:"
+        assert notice["key"] == "local:qwen3-4b-instruct-2507"
         assert [s["key"] for s in body.pop("starters")] == list(RECIPES)
         assert body == {
             "available": True,

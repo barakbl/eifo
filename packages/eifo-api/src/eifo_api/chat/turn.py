@@ -376,7 +376,7 @@ async def _steps(deps: TurnDeps, inp: TurnInput, state: _State) -> AsyncIterator
         step = 0  # steps counted against max_steps
         lookups = 0  # find-only steps, which are not
         while step < capabilities.max_steps:
-            number = step + 1
+            number = step + lookups + 1  # the model call being made, for the trace
             if not deps.toggle_on():
                 state.outcome = "stopped"
                 state.why = f"the chat toggle went off before step {number}"

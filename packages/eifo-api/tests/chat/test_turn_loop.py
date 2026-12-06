@@ -285,7 +285,7 @@ class TestSlowMode:
         assert done(events).outcome == "answered"
         assert units == 1
 
-    def test_a_lookup_that_finds_nothing_is_empty_not_declined(
+    def test_a_lookup_that_finds_nothing_is_not_found_not_declined(
         self, session_factory: Factory
     ) -> None:
         user, conversation = new_member(session_factory)
@@ -299,7 +299,8 @@ class TestSlowMode:
             collect(make_deps(session_factory, model, StubTools()), make_input(user, conversation))
         )
 
-        assert done(events).outcome == "empty"
+        # #226: a name that found nothing is "not_found", still not a decline.
+        assert done(events).outcome == "not_found"
         assert [t.kind for t in texts(events)] == ["notice"]
         with session_factory() as session:
             usage = store.usage_for_day(session, user)

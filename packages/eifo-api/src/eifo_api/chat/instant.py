@@ -18,6 +18,7 @@ from typing import Any
 
 from eifo_api.chat.bridge import ToolResult
 from eifo_api.chat.messages import ToolCallDone
+from eifo_api.chat.normalize import genre_from_query
 from eifo_api.chat.turn import (
     Done,
     Event,
@@ -110,7 +111,8 @@ def clean_refine_args(tool: str, args: Mapping[str, Any]) -> dict[str, Any] | No
     if tool not in LISTING_TOOLS:
         return None
     allowed = SUPPORTED_ARGS.get(tool, frozenset())
-    return {k: v for k, v in args.items() if k in allowed}
+    cleaned = {k: v for k, v in args.items() if k in allowed}
+    return genre_from_query(tool, cleaned)[0]
 
 
 async def run_instant(

@@ -45,6 +45,10 @@ class Element {
   append(...nodes) {
     this.children.push(...nodes);
   }
+  replaceChildren(...nodes) {
+    this._text = null;
+    this.children = nodes;
+  }
 }
 
 function walk(node, visit) {
@@ -111,18 +115,147 @@ describe("renderText", () => {
 });
 
 describe("renderCards", () => {
-  it("shows +N more only when the total exceeds the cards", () => {
+  const findAll = (node, pick) => {
+    const found = [];
+    walk(node, (n) => {
+      if (pick(n)) found.push(n);
+    });
+    return found;
+  };
+  const buttons = (node) => findAll(node, (n) => n.tag === "button");
+  const anchors = (node) => findAll(node, (n) => n.tag === "a" && n.attrs.href?.startsWith("#/?"));
+  const many = (from, count) => Array.from({ length: count }, (_, i) => card(from + i));
+
+  it("never renders +N more as dead text: without paging it joins the catalog link", () => {
     const some = chat.renderCards(
       { cards: [card(1), card(2)], total: 5, catalog_href: "#/?q=x" },
       "en",
       t,
     );
-    assert.match(some.textContent, /\+3 more/);
-    assert.match(some.textContent, /Open in catalog/);
+    assert.equal(buttons(some).length, 0);
+    const links = anchors(some);
+    assert.equal(links.length, 1);
+    assert.equal(links[0].textContent, "3 more in the catalog");
+    assert.equal(links[0].attrs.href, "#/?q=x");
 
-    const all = chat.renderCards({ cards: [card(1)], total: 1, catalog_href: null }, "en", t);
+    const all = chat.renderCards({ cards: [card(1)], total: 1, catalog_href: "#/?q=x" }, "en", t);
+    assert.match(all.textContent, /Open in catalog/);
     assert.doesNotMatch(all.textContent, /more/);
-    assert.doesNotMatch(all.textContent, /Open in catalog/);
+  });
+
+  it("renders no count at all when nothing can be loaded and there is no catalog link", () => {
+    const node = chat.renderCards({ cards: [card(1)], total: 9, catalog_href: null }, "en", t);
+    assert.doesNotMatch(node.textContent, /more/);
+    assert.equal(buttons(node).length, 0);
+    assert.equal(anchors(node).length, 0);
+  });
+
+  it("opens the cards the browser holds, then loads pages in place", async () => {
+    const asked = [];
+    const onMore = async (_results, page) => {
+      asked.push(page);
+      return page === 2
+        ? { cards: many(13, 12), total: 30, page, has_more: true }
+        : { cards: many(25, 6), total: 30, page, has_more: false };
+    };
+    const results = {
+      tool: "search_titles",
+      pageable: true,
+      cards: many(1, 12),
+      total: 30,
+      catalog_href: "#/?q=x",
+    };
+    const node = chat.renderCards(results, "en", t, { onMore });
+    const [button] = buttons(node);
+    assert.equal(button.textContent, "+24 more");
+
+    // The first click only shows what was already fetched: no request.
+    await button.listeners.click();
+    assert.deepEqual(asked, []);
+    assert.equal(buttons(node)[0].textContent, "+18 more");
+
+    await buttons(node)[0].listeners.click();
+    assert.deepEqual(asked, [2]);
+    assert.equal(buttons(node)[0].textContent, "+6 more");
+
+    await buttons(node)[0].listeners.click();
+    assert.deepEqual(asked, [2, 3]);
+    assert.equal(buttons(node).length, 0);
+    assert.match(node.textContent, /Open in catalog/);
+    assert.doesNotMatch(node.textContent, /\+\d+ more/);
+  });
+
+  it("keeps one button element (so focus survives) and labels it while loading", async () => {
+    let release;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const onMore = async (_results, page) => {
+      await gate;
+      return { cards: many(7, 6), total: 20, page, has_more: true };
+    };
+    const node = chat.renderCards(
+      { pageable: true, cards: many(1, 6), total: 20, catalog_href: null },
+      "en",
+      t,
+      { onMore },
+    );
+    const [button] = buttons(node);
+    const pending = button.listeners.click();
+    assert.equal(buttons(node)[0], button);
+    assert.equal(button.textContent, "Loading…");
+    assert.equal(button.disabled, true);
+    release();
+    await pending;
+    assert.equal(buttons(node)[0], button);
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, "+8 more");
+  });
+
+  it("restores the button and says so when a page fails to load", async () => {
+    let fail = true;
+    const onMore = async (_results, page) => {
+      if (fail) throw new Error("offline");
+      return { cards: many(7, 2), total: 8, page, has_more: false };
+    };
+    const node = chat.renderCards(
+      { pageable: true, cards: many(1, 6), total: 8, catalog_href: null },
+      "en",
+      t,
+      { onMore },
+    );
+    await buttons(node)[0].listeners.click();
+    assert.equal(buttons(node).length, 1);
+    assert.equal(buttons(node)[0].textContent, "+2 more");
+    assert.match(node.textContent, /Something went wrong/);
+
+    fail = false;
+    await buttons(node)[0].listeners.click();
+    assert.equal(buttons(node).length, 0);
+    assert.doesNotMatch(node.textContent, /Something went wrong/);
+  });
+
+  it("falls back to the catalog link when a page comes back empty", async () => {
+    const onMore = async () => ({ cards: [], total: 40, page: 2, has_more: true });
+    const node = chat.renderCards(
+      { pageable: true, cards: many(1, 6), total: 40, catalog_href: "#/?q=x" },
+      "en",
+      t,
+      { onMore },
+    );
+    await buttons(node)[0].listeners.click();
+    assert.equal(buttons(node).length, 0);
+    assert.equal(anchors(node)[0].textContent, "34 more in the catalog");
+  });
+
+  it("never offers a page to load without a handler (a stored message)", () => {
+    const node = chat.renderCards(
+      { pageable: true, cards: many(1, 6), total: 40, catalog_href: "#/?q=x" },
+      "en",
+      t,
+    );
+    assert.equal(buttons(node).length, 0);
+    assert.equal(anchors(node)[0].textContent, "34 more in the catalog");
   });
 
   it("drops a catalog link that is not an in-app hash", () => {

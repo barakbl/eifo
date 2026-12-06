@@ -73,40 +73,101 @@ export function renderText(text, links = [], knownIds = new Set()) {
 /**
  * The result cards through the shared card and grid, then "+N more" and the
  * catalog link. `actionsFor(titleId)` gives a card its eye and bookmark.
+ *
+ * "+N more" is always a working control or it is not there. It first shows the
+ * cards the browser already holds; then, for a listing that can page and with
+ * `onMore(results, page)` given, it loads the next page without the model
+ * (resolving `{cards, total, has_more}`) and appends the cards in place. When
+ * nothing more can be loaded the count joins the catalog link as one anchor.
  */
-export function renderCards(results, language, t, { actionsFor = null } = {}) {
+export function renderCards(results, language, t, { actionsFor = null, onMore = null } = {}) {
   const cards = Array.isArray(results?.cards) ? results.cards : [];
   if (!cards.length) return null;
-  const shown = cards.slice(0, CARD_LIMIT);
-  const rest = cards.slice(CARD_LIMIT);
-  const total = Number.isInteger(results.total) ? results.total : cards.length;
-  const more = total - shown.length;
   const href = safeCatalogHref(results.catalog_href);
   const build = (card, index) =>
     cardWithReason(card, language, index, t, sharedReason(card, language, t), actionsFor);
 
-  const grid = el("ul", { class: "grid" }, shown.map(build));
-  const moreLabel = t("chat.moreN", { count: more });
-  const showRest = el("button", {
+  const grid = el("ul", { class: "grid" }, cards.slice(0, CARD_LIMIT).map(build));
+  const held = new Set(cards.map((card) => card.id));
+  let hidden = cards.slice(CARD_LIMIT);
+  let shown = Math.min(cards.length, CARD_LIMIT);
+  let total = Number.isInteger(results.total) ? results.total : cards.length;
+  let page = Number.isInteger(results.page) && results.page > 0 ? results.page : 1;
+  let exhausted = false;
+  let failed = false;
+  let loading = false;
+  const canPage = results.pageable === true && typeof onMore === "function";
+  const slot = el("p", { class: "chat__more", "aria-live": "polite" });
+  const moreButton = el("button", {
     class: "button button--quiet",
     type: "button",
-    text: moreLabel,
-    onClick: (event) => {
-      grid.append(...rest.map((card, index) => build(card, CARD_LIMIT + index)));
-      event.currentTarget.remove();
-    },
+    onClick: expand,
   });
 
-  return el("div", { class: "chat__results" }, [
-    grid,
-    more > 0 || href
-      ? el("p", { class: "chat__more" }, [
-          more > 0 && rest.length ? showRest : null,
-          more > 0 && !rest.length ? el("span", { text: moreLabel }) : null,
-          href ? el("a", { class: "chat__catalog", href, text: t("chat.openCatalog") }) : null,
-        ])
-      : null,
-  ]);
+  const append = (batch) => {
+    grid.append(...batch.map((card, index) => build(card, shown + index)));
+    shown += batch.length;
+  };
+
+  async function loadMore() {
+    if (loading) return;
+    loading = true;
+    failed = false;
+    paintMore();
+    try {
+      const got = await onMore(results, page + 1);
+      const fresh = (Array.isArray(got?.cards) ? got.cards : []).filter(
+        (card) => card && !held.has(card.id),
+      );
+      page += 1;
+      if (Number.isInteger(got?.total)) total = got.total;
+      for (const card of fresh) held.add(card.id);
+      if (!fresh.length || got?.has_more === false) exhausted = true;
+      append(fresh);
+    } catch {
+      failed = true;
+    }
+    loading = false;
+    paintMore();
+  }
+
+  function expand() {
+    if (hidden.length) {
+      const batch = hidden;
+      hidden = [];
+      append(batch);
+      paintMore();
+      return undefined;
+    }
+    return loadMore();
+  }
+
+  function paintMore() {
+    const left = Math.max(0, total - shown);
+    const reachable = hidden.length > 0 || (canPage && !exhausted);
+    const nodes = [];
+    if (left > 0 && reachable) {
+      // One button for the life of the listing, so keyboard focus survives a click.
+      moreButton.textContent = loading ? t("chat.loadingMore") : t("chat.moreN", { count: left });
+      moreButton.disabled = loading;
+      moreButton.setAttribute("aria-busy", String(loading));
+      nodes.push(moreButton);
+      if (failed) nodes.push(el("span", { class: "chat__moreerror", role: "status", text: t("chat.error") }));
+      if (href) nodes.push(el("a", { class: "chat__catalog", href, text: t("chat.openCatalog") }));
+    } else if (left > 0 && href) {
+      // Nothing more can be loaded here: say so, and send them to the catalog.
+      nodes.push(
+        el("a", { class: "chat__catalog", href, text: t("chat.moreInCatalog", { count: left }) }),
+      );
+    } else if (left <= 0 && href) {
+      nodes.push(el("a", { class: "chat__catalog", href, text: t("chat.openCatalog") }));
+    }
+    slot.replaceChildren(...nodes);
+    slot.hidden = nodes.length === 0;
+  }
+  paintMore();
+
+  return el("div", { class: "chat__results" }, [grid, slot]);
 }
 
 /**
@@ -203,6 +264,7 @@ export function renderMessage(
     t,
     withFeedback = false,
     onRefine = null,
+    onMore = null,
     onVote = null,
     actionsFor = null,
     // `{trace, enabled, open, onToggle}`: set only for an administrator with debug on.
@@ -219,7 +281,7 @@ export function renderMessage(
     if (item.type === "results") {
       return el("div", { class: "chat__group" }, [
         renderPills(item.pills),
-        renderCards(item, language, t, { actionsFor }),
+        renderCards(item, language, t, { actionsFor, onMore }),
         renderRefineChips(item, t, onRefine),
       ]);
     }

@@ -157,6 +157,35 @@ class TestTools:
         }
         assert set(pages.values()) == {"12"}
 
+    def test_the_server_picks_the_page_not_the_model(
+        self,
+        tools: ChatTools,
+        token: str,
+        catalog: Seeded,
+        session_factory: sessionmaker[Session],
+    ) -> None:
+        add_titles(session_factory, 20)
+        seen: list[httpx.Request] = []
+        original = httpx.Client.send
+
+        def spy(self: httpx.Client, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+            seen.append(request)
+            return original(self, request, **kwargs)
+
+        httpx.Client.send = spy  # type: ignore[method-assign]
+        try:
+            first = run(lambda: tools.call(token, "search_titles", {"limit": 5, "sort": "name"}))
+            second = run(
+                lambda: tools.call(token, "search_titles", {"limit": 5, "sort": "name"}, page=2)
+            )
+        finally:
+            httpx.Client.send = original  # type: ignore[method-assign]
+        assert len(first.cards) == MAX_CHAT_RESULTS
+        assert second.cards
+        assert not {c["id"] for c in first.cards} & {c["id"] for c in second.cards}
+        asked = [r.url.params for r in seen if r.url.path.endswith("/titles")]
+        assert [(p.get("page_size"), p.get("page")) for p in asked] == [("12", "1"), ("12", "2")]
+
     def test_similar_to_cards_and_cap(
         self, tools: ChatTools, token: str, catalog: Seeded, client: TestClient
     ) -> None:

@@ -18,6 +18,8 @@ from urllib.parse import urlencode
 Lang = Literal["en", "he"]
 
 LISTING_TOOLS: tuple[str, ...] = ("search_titles", "similar_to", "recommendations", "whats_new")
+#: The listing tools whose next page can be fetched without the model.
+PAGED_TOOLS: tuple[str, ...] = ("search_titles",)
 
 #: The sentence the model is told to reply with outside its scope, per language.
 DECLINES: dict[Lang, str] = {
@@ -573,7 +575,23 @@ def _without(args: Mapping[str, Any], *keys: str) -> dict[str, Any]:
 #: The arguments each listing tool understands, so a chip never invents one.
 SUPPORTED_ARGS: dict[str, frozenset[str]] = {
     "search_titles": frozenset(
-        {"services", "type", "genres", "year_from", "year_to", "min_score", "max_minutes", "skip"}
+        {
+            "query",
+            "services",
+            "type",
+            "genres",
+            "year_from",
+            "year_to",
+            "min_score",
+            "max_minutes",
+            "skip",
+            "sort",
+            "availability",
+            "person_id",
+            "person_role",
+            "countries",
+            "language",
+        }
     ),
     "recommendations": frozenset({"services", "type", "genres", "min_score", "max_minutes"}),
     "similar_to": frozenset({"services", "type", "min_score", "max_minutes"}),
@@ -624,6 +642,18 @@ def refine_chips(tool: str, args: Mapping[str, Any], lang: Lang) -> list[dict[st
         add("Any score", "בכל ציון", _without(args, "min_score"))
     if "max_minutes" in supported and minutes:
         add("Any length", "בכל אורך", _without(args, "max_minutes"))
+    from eifo_api.chat.normalize import genre_in_query  # normalize imports this module
+
+    near = genre_in_query(tool, args)
+    if near is not None:
+        # First: it fixes what the member most likely meant.
+        chips.insert(
+            0,
+            {
+                "label": f"{near} as a genre" if lang == "en" else f"{near} כז'אנר",
+                "args": {**_without(args, "query"), "genres": [near]},
+            },
+        )
     return chips[:MAX_CHIPS]
 
 

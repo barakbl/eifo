@@ -14,6 +14,7 @@ import {
   listChatConversations,
   markChatNoticeSeen,
   postChatFeedback,
+  postChatMore,
 } from "../api.js";
 import { loadMineFor, cardActions } from "../account.js";
 import { conversationLabel, isTurnLimit, noticeVisible, turnToItems } from "../chathistory.js";
@@ -560,6 +561,7 @@ export function createChatView({ mount, app, router, items: mine }) {
         actionsFor,
         withFeedback: turn.done && turnId !== undefined && !turn.failure,
         onRefine: refine,
+        onMore: loadMore,
         onVote: (value) => postChatFeedback(turnId, value),
         debug:
           debugOn || turn.debug
@@ -721,6 +723,30 @@ export function createChatView({ mount, app, router, items: mine }) {
           }),
         trigger,
       );
+    }
+
+    /**
+     * The next page of a result's listing, without the model. The cards join the
+     * result, so a repaint keeps them.
+     */
+    async function loadMore(results, page) {
+      if (!Number.isInteger(conversationId)) throw new Error("no conversation");
+      const got = await postChatMore({
+        conversationId,
+        tool: results.tool,
+        args: results.args ?? {},
+        page,
+      });
+      const cards = Array.isArray(got?.cards) ? got.cards : [];
+      await loadHeld(
+        cards.map((card) => card.id),
+        () => {},
+      );
+      const known = new Set((results.cards ?? []).map((card) => card.id));
+      results.cards = [...(results.cards ?? []), ...cards.filter((card) => !known.has(card.id))];
+      results.page = page;
+      if (Number.isInteger(got?.total)) results.total = got.total;
+      return got;
     }
 
     function showStarters(list) {

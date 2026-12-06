@@ -37,6 +37,9 @@ _CARDS: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.Contex
     "chat_cards", default=None
 )
 
+#: The page of ``/titles`` the call in flight asks for (the "+N more" button).
+_PAGE: contextvars.ContextVar[int] = contextvars.ContextVar("chat_page", default=1)
+
 #: Query parameters that say how many results to bring back.
 _LIMIT_PARAMS = ("page_size", "limit")
 #: Endpoints whose answer is a page of cards, or of arrivals wrapping one.
@@ -73,6 +76,11 @@ class TappedClient(EifoClient):
             value = capped.get(key)
             if isinstance(value, int) and value > MAX_CHAT_RESULTS:
                 capped[key] = MAX_CHAT_RESULTS
+        if path == "/titles":
+            # The server, not the model, decides the page: the cards behind
+            # "+N more" are then already in the browser.
+            capped["page_size"] = MAX_CHAT_RESULTS
+            capped["page"] = _PAGE.get()
         payload = super().get(path, capped)
         collector = _CARDS.get()
         if collector is not None:
@@ -125,7 +133,9 @@ class ChatTools:
         await self.prefix()
         return self._specs
 
-    async def call(self, token: str, name: str, arguments: dict[str, Any]) -> ToolResult:
+    async def call(
+        self, token: str, name: str, arguments: dict[str, Any], page: int = 1
+    ) -> ToolResult:
         """Run one tool as the holder of ``token``.
 
         Must run on the event loop that serves the app: the tool's request to
@@ -136,11 +146,13 @@ class ChatTools:
         cards: list[dict[str, Any]] = []
         token_mark = _TOKEN.set(token)
         cards_mark = _CARDS.set(cards)
+        page_mark = _PAGE.set(max(1, page))
         try:
             result = await self._server.call_tool(name, arguments)
         except (ToolError, MCPError) as error:
             return ToolResult(str(error), [], is_error=True)
         finally:
+            _PAGE.reset(page_mark)
             _CARDS.reset(cards_mark)
             _TOKEN.reset(token_mark)
         if not isinstance(result, CallToolResult):  # a tool asking the client for input

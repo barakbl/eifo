@@ -200,6 +200,80 @@ class TestRefine:
         assert response.status_code == 404
 
 
+def more(client: TestClient, csrf: str, **body: Any) -> Any:
+    return client.post(f"{API}/more", json=body, headers={CSRF_HEADER: csrf})
+
+
+class TestMore:
+    def test_returns_the_next_page_without_a_turn_or_quota(
+        self, client: TestClient, app: FastAPI, on: str, session_factory: sessionmaker[Session]
+    ) -> None:
+        stub = install(app, FakeChatModel([]))
+        stub.answers["search_titles"] = listing(card(40, "Page two"), total=30)
+        conversation = frames(recipe(client, on, "short_comedies"))[0][1]["conversation_id"]
+        with session_factory() as session:
+            turns = len(list(session.scalars(select(ChatTurn))))
+
+        response = more(
+            client,
+            on,
+            conversation_id=conversation,
+            tool="search_titles",
+            args={"genres": ["Comedy"], "unknown": 1},
+            page=2,
+        )
+
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {
+            "cards": [card(40, "Page two")],
+            "total": 30,
+            "page": 2,
+            "has_more": True,
+        }
+        assert stub.calls[-1][2] == {"genres": ["Comedy"]}
+        assert stub.pages[-1] == 2
+        with session_factory() as session:
+            assert len(list(session.scalars(select(ChatTurn)))) == turns
+            assert session.scalars(select(ChatUsageDay)).one().turns == 0
+
+    def test_the_last_page_says_so(self, client: TestClient, app: FastAPI, on: str) -> None:
+        stub = install(app, FakeChatModel([]))
+        stub.answers["search_titles"] = listing(card(40), total=15)
+        conversation = frames(recipe(client, on, "short_comedies"))[0][1]["conversation_id"]
+
+        body = more(client, on, conversation_id=conversation, tool="search_titles", page=2).json()
+
+        assert body["has_more"] is False
+
+    @pytest.mark.parametrize("tool", ["whats_new", "taste_profile", "find"])
+    def test_only_a_pageable_listing_may_load_more(
+        self, client: TestClient, app: FastAPI, on: str, tool: str
+    ) -> None:
+        install(app, FakeChatModel([]))
+        conversation = frames(recipe(client, on, "short_comedies"))[0][1]["conversation_id"]
+        assert more(client, on, conversation_id=conversation, tool=tool, page=2).status_code == 422
+
+    def test_page_one_is_not_a_more(self, client: TestClient, app: FastAPI, on: str) -> None:
+        install(app, FakeChatModel([]))
+        conversation = frames(recipe(client, on, "short_comedies"))[0][1]["conversation_id"]
+        response = more(client, on, conversation_id=conversation, tool="search_titles", page=1)
+        assert response.status_code == 422
+
+    def test_a_missing_conversation_is_404(self, client: TestClient, app: FastAPI, on: str) -> None:
+        install(app, FakeChatModel([]))
+        response = more(client, on, conversation_id=9999, tool="search_titles", page=2)
+        assert response.status_code == 404
+
+    def test_needs_a_signed_in_member(self, client: TestClient, app: FastAPI, on: str) -> None:
+        install(app, FakeChatModel([]))
+        client.cookies.clear()
+        response = client.post(
+            f"{API}/more", json={"conversation_id": 1, "tool": "search_titles", "page": 2}
+        )
+        assert response.status_code in (401, 403)
+
+
 class TestTitleMatch:
     def stub(self, app: FastAPI, factory: sessionmaker[Session]) -> StubTools:
         fauda = title_id(factory, "Fauda")

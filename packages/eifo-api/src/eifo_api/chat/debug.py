@@ -152,6 +152,7 @@ class DebugTrace:
         listing: bool,
         added: list[int],
         ms: int,
+        rewritten: str | None = None,
     ) -> DebugEvent:
         counts, named = _summary(text)
         entry = {
@@ -170,6 +171,9 @@ class DebugTrace:
             "role": "listing" if listing else "lookup",
             "added": added,
         }
+        if rewritten:
+            # The args above are the ones run; this says what the model wrote instead.
+            entry["rewritten"] = rewritten
         self.tools.append(entry)
         return DebugEvent("tool", entry)
 

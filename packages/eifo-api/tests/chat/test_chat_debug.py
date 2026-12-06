@@ -41,6 +41,7 @@ from eifo_api.chat.debug import (
 from eifo_api.chat.messages import TextDelta, ToolCallDone, Usage
 from eifo_api.chat.models.errors import ModelUnavailable
 from eifo_api.chat.models.fake import FakeChatModel, Turn
+from eifo_api.chat.turn import Results
 from eifo_api.chat.wording import DECLINES
 from eifo_api.routers.chat import CHAT_DEBUG_TOGGLE
 from eifo_core.enums import MemberRole
@@ -421,6 +422,34 @@ class TestCaps:
         assert "member-token" not in everything
         assert PREFIX not in everything
         assert "api_key" not in everything
+
+
+class TestRewrite:
+    def test_a_genre_typed_as_a_query_runs_as_a_genre_and_the_trace_says_so(
+        self, session_factory: Factory
+    ) -> None:
+        call = ToolCallDone(
+            "c1", "search_titles", {"query": "drama", "services": ["Netflix"], "limit": 5}
+        )
+        tools = StubTools({"search_titles": listing(card(1, "Fauda"))})
+
+        events = run(session_factory, [tools_turn(call)], tools)
+
+        assert tools.calls[0][2] == {"services": ["Netflix"], "limit": 5, "genres": ["Drama"]}
+        entry = debug_events(events, "tool")[0].data()
+        assert entry["args"] == tools.calls[0][2]
+        assert "drama" in entry["rewritten"]
+        results = next(e for e in events if isinstance(e, Results))
+        assert results.args["genres"] == ["Drama"]
+        assert results.pageable
+
+    def test_an_untouched_call_has_no_rewrite_note(self, session_factory: Factory) -> None:
+        call = ToolCallDone("c1", "search_titles", {"query": "Fauda"})
+        tools = StubTools({"search_titles": listing(card(1, "Fauda"))})
+
+        events = run(session_factory, [tools_turn(call)], tools)
+
+        assert "rewritten" not in debug_events(events, "tool")[0].data()
 
 
 class TestOff:

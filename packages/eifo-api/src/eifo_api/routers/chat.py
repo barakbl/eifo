@@ -17,7 +17,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
@@ -34,6 +34,7 @@ from eifo_api.chat.instant import (
 )
 from eifo_api.chat.messages import ToolCallDone
 from eifo_api.chat.profiles import profile_for
+from eifo_api.chat.prompt import MAX_CHAT_RESULTS
 from eifo_api.chat.queue import AlreadyLive, Busy
 from eifo_api.chat.runtime import get_runtime
 from eifo_api.chat.sse import KEEPALIVE_FRAME, encode, with_keepalive
@@ -53,8 +54,8 @@ from eifo_api.chat.store import (
     turn_count,
     usage_for_day,
 )
-from eifo_api.chat.turn import Event, TurnDeps, TurnInput, run_turn
-from eifo_api.chat.wording import normalise_lang, notice_text
+from eifo_api.chat.turn import Event, TurnDeps, TurnInput, _json, run_turn
+from eifo_api.chat.wording import PAGED_TOOLS, normalise_lang, notice_text
 from eifo_api.converters import hydrate_titles, to_card
 from eifo_api.deps import CsrfDep, PrincipalDep
 from eifo_api.metrics import chat as chat_metrics
@@ -129,6 +130,15 @@ class RefineRequest(BaseModel):
     #: What the chip said; stored as the member's message.
     label: str = Field(default="", max_length=200)
     lang: str | None = Field(default=None, max_length=16)
+
+
+class MoreRequest(BaseModel):
+    """The next page of a result's listing."""
+
+    conversation_id: int
+    tool: str = Field(max_length=64)
+    args: dict[str, Any] = Field(default_factory=dict)
+    page: int = Field(ge=2, le=50)
 
 
 class StarterOut(BaseModel):
@@ -579,6 +589,68 @@ async def post_refine(
     deps, inp, _ = _prepare(request, principal, body.conversation_id, message, lang, instant=True)
     call = ToolCallDone("refine", body.tool, args)
     return _stream(request, deps, run_instant(deps, inp, call, outcome="refine"))
+
+
+@router.post(
+    "/me/chat/more",
+    summary="The next page of a result's search, as JSON, without the model",
+    responses={
+        401: {"description": "Not signed in"},
+        403: {"description": "Not a member, an API token, no CSRF token, or chat is off for you"},
+        422: {"description": "Not a tool that pages"},
+    },
+)
+async def post_more(
+    body: MoreRequest, request: Request, principal: PrincipalDep, _csrf: CsrfDep
+) -> JSONResponse:
+    """Cards of ``page`` for a listing's arguments: no turn, no queue slot, no quota."""
+    args = clean_refine_args(body.tool, body.args) if body.tool in PAGED_TOOLS else None
+    if args is None:
+        raise HTTPException(status_code=422, detail="Not a tool that can load more")
+    app = request.app
+    settings = app.state.settings
+    user_id = principal.user.id
+    with app.state.session_factory() as session:
+        gates.member_gate(session, settings, principal)
+        try:
+            create_or_continue(session, user_id, body.conversation_id)
+        except ConversationNotFound:
+            raise HTTPException(status_code=404, detail="No such conversation") from None
+        except ConversationLocked:
+            raise HTTPException(status_code=409, detail="This conversation is closed") from None
+    limits = settings.chat
+    if settings.rate_limit:
+        wait = app.state.rate_buckets.take(
+            [
+                Draw(
+                    f"chat-turn:{user_id}",
+                    Rate(per_second=limits.turns_per_minute / 60, burst=limits.turns_per_minute),
+                )
+            ]
+        )
+        if wait > 0:
+            raise HTTPException(
+                status_code=429,
+                detail="Slow down a little.",
+                headers={"Retry-After": str(max(1, int(wait + 0.999)))},
+            )
+    runtime = get_runtime(app)
+    result = await runtime.tools.call(
+        runtime.minter.token_for(user_id), body.tool, args, page=body.page
+    )
+    if result.is_error:
+        raise HTTPException(status_code=502, detail="The catalog could not be searched")
+    total = _json(result.text).get("total")
+    total = total if isinstance(total, int) else 0
+    return JSONResponse(
+        {
+            "cards": result.cards[:MAX_CHAT_RESULTS],
+            "total": total,
+            "page": body.page,
+            "has_more": body.page * MAX_CHAT_RESULTS < total,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 class FeedbackBody(BaseModel):

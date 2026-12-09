@@ -4037,9 +4037,12 @@ button.chip:disabled {
   cursor: default;
 }
 
-.chat .grid {
-  /* Inside the 64rem column six fixed columns are cramped: fit by width. */
-  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+@media (min-width: 60rem) {
+  .chat .grid {
+    /* Inside the 64rem column six fixed columns are cramped: fit by width.
+       Phones keep the global three across. */
+    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  }
 }
 
 .chat__more {

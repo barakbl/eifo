@@ -42,13 +42,20 @@ export function classifyError({ code = "", status = 0 } = {}) {
   return "error";
 }
 
-/** The config's state before any message: unavailable, quota or ready. */
 /** Grow a textarea to its text; the CSS max-block-size caps it. */
 export function fitTextarea(box) {
   box.style.height = "auto";
-  if (box.scrollHeight) box.style.height = `${box.scrollHeight}px`;
+  if (!box.scrollHeight) return;
+  // scrollHeight leaves out the border, which border-box sizing counts.
+  let border = 0;
+  if (typeof getComputedStyle === "function") {
+    const cs = getComputedStyle(box);
+    border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+  }
+  box.style.height = `${box.scrollHeight + border}px`;
 }
 
+/** The config's state before any message: unavailable, quota or ready. */
 export function configState(config) {
   if (!config || config.available === false) return "unavailable";
   if (config.turns_left === 0) return "quota";

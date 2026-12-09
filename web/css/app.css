@@ -3869,6 +3869,9 @@ input {
  * chat fills it and the composer sits at the bottom of the viewport. Logical
  * properties throughout, so Hebrew mirrors it. */
 .chat {
+  /* Static check: the app shell has no footer below `.chat`, so the calc leaves
+   * nothing to subtract and an empty chat does not scroll. The dock uses
+   * `--ink`, the body background in both themes, so it matches the page. */
   display: flex;
   flex-direction: column;
   min-block-size: calc(100vh - var(--header-height));
@@ -4011,6 +4014,11 @@ input {
   .chat button.chip {
     min-block-size: var(--tap);
   }
+
+  .chat__starters,
+  .chat__chips {
+    gap: var(--space-3);
+  }
 }
 
 button.chip {
@@ -4027,6 +4035,14 @@ button.chip:focus-visible {
 button.chip:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+@media (min-width: 60rem) {
+  .chat .grid {
+    /* Inside the 64rem column six fixed columns are cramped: fit by width.
+       Phones keep the global three across. */
+    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+  }
 }
 
 .chat__more {
@@ -4061,8 +4077,8 @@ button.chip:disabled {
   flex-direction: column;
   gap: var(--space-2);
   padding: 0 var(--space-3) var(--space-2);
-  /* A wide line scrolls inside its own box, never the page. */
-  overflow-x: auto;
+  /* Each long line scrolls in its own box, so the hint never scrolls away. */
+  overflow-x: visible;
   max-width: 100%;
 }
 
@@ -4075,6 +4091,9 @@ button.chip:disabled {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre;
   text-align: left;
+  display: block;
+  overflow-x: auto;
+  max-inline-size: 100%;
 }
 
 .chat-debug__turn {
@@ -4164,6 +4183,17 @@ button.chip:disabled {
   border-color: var(--accent);
 }
 
+.card-action--plain.card-action--on {
+  background: var(--accent-quiet);
+  color: var(--fg);
+  border-color: var(--accent);
+}
+
+.card-action--plain:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
 .card-action--plain:disabled {
   opacity: 0.5;
   cursor: default;
@@ -4192,6 +4222,11 @@ button.chip:disabled {
   border-block-start: 1px solid var(--line);
 }
 
+.chat__live {
+  /* Room for about three status lines, so the composer does not jump. */
+  min-block-size: calc(var(--text-sm) * 4.5);
+}
+
 .chat__live p {
   margin: 0;
   padding-block-start: var(--space-2);
@@ -4216,6 +4251,7 @@ button.chip:disabled {
   color: var(--fg);
   font: inherit;
   resize: none;
+  overflow-y: auto;
 }
 
 /* Banners are the site's `.notice`; here they sit in the column, not centred. */
@@ -4230,6 +4266,11 @@ button.chip:disabled {
 .chat__notice--unavailable,
 .chat__notice--turnLimit {
   border-inline-start: 3px solid var(--danger);
+}
+
+.chat__notice--busy,
+.chat__notice--stopped {
+  border-inline-start: 3px solid var(--line-strong);
 }
 
 .chat .notice p,

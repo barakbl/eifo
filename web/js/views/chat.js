@@ -42,6 +42,19 @@ export function classifyError({ code = "", status = 0 } = {}) {
   return "error";
 }
 
+/** Grow a textarea to its text; the CSS max-block-size caps it. */
+export function fitTextarea(box) {
+  box.style.height = "auto";
+  if (!box.scrollHeight) return;
+  // scrollHeight leaves out the border, which border-box sizing counts.
+  let border = 0;
+  if (typeof getComputedStyle === "function") {
+    const cs = getComputedStyle(box);
+    border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+  }
+  box.style.height = `${box.scrollHeight + border}px`;
+}
+
 /** The config's state before any message: unavailable, quota or ready. */
 export function configState(config) {
   if (!config || config.available === false) return "unavailable";
@@ -124,6 +137,8 @@ export function createChatView({ mount, app, router, items: mine }) {
       placeholder: t("chat.placeholder"),
       "aria-label": t("chat.placeholder"),
     });
+    const fitInput = () => fitTextarea(input);
+    input.addEventListener("input", fitInput);
     const sendButton = el("button", {
       class: "button chat__send",
       type: "submit",
@@ -593,6 +608,7 @@ export function createChatView({ mount, app, router, items: mine }) {
       const message = input.value.trim();
       if (!message || running) return;
       input.value = "";
+      fitInput();
       empty.hidden = true;
       showBanner("", "");
       const sent = renderUserMessage(message);

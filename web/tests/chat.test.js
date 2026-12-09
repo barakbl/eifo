@@ -3,7 +3,7 @@ import { before, describe, it } from "node:test";
 
 import { translate } from "../js/i18n.js";
 import { pageTabs } from "../js/router.js";
-import { classifyError, configState } from "../js/views/chat.js";
+import { classifyError, configState, fitTextarea } from "../js/views/chat.js";
 
 /* A just-enough DOM: elements and text nodes, no HTML parsing. Because nothing
  * here can parse markup, "no element was created for hostile text" is checkable
@@ -395,5 +395,16 @@ describe("chat states and tabs", () => {
     assert.equal(has({ signedIn: true, chat: true }), true);
     assert.equal(has({ signedIn: true }), false);
     assert.equal(has({ signedIn: false, chat: true }), false);
+  });
+});
+
+describe("fitTextarea", () => {
+  it("sizes the box to its text, and back to auto when it has none", () => {
+    const box = { style: {}, scrollHeight: 96 };
+    fitTextarea(box);
+    assert.equal(box.style.height, "96px");
+    box.scrollHeight = 0;
+    fitTextarea(box);
+    assert.equal(box.style.height, "auto");
   });
 });
